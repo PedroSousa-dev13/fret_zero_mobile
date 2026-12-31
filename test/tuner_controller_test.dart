@@ -1,0 +1,284 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:afinador/models/music_theory.dart';
+import 'package:afinador/models/pitch_reading.dart';
+import 'package:afinador/services/pitch_source.dart';
+import 'package:afinador/services/tuner_feedback.dart';
+import 'package:afinador/state/tuner_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/test_pitch_source.dart';
+
+class _FakeFeedback implements TunerFeedback {
+  int inTuneCalls = 0;
+  bool? lastHaptics;
+  bool? lastSound;
+  bool disposed = false;
+
+  @override
+  void onInTune({required bool haptics, required bool sound}) {
+    inTuneCalls++;
+    lastHaptics = haptics;
+    lastSound = sound;
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+  }
+}
+
+PitchFrame _frameForMidi(int midi, double centsOffset) {
+  final freq =
+      MusicTheory.frequencyForMidi(midi, 440) *
+      math.pow(2, centsOffset / 1200).toDouble();
+  return PitchFrame(
+    frequencyHz: freq,
+    confidence: 0.95,
+    level: 0.6,
+    timestamp: DateTime(2026),
+  );
+}
+
+void main() {
+  late TunerController controller;
+
+  setUp(() {
+    controller = TunerController();
+  });
+
+  tearDown(() {
+    controller.dispose();
+  });
+
+  test('exact pitch is in tune', () {
+    controller.handleFrame(_frameForMidi(50, 0)); // D3
+    expect(controller.state, TunerState.inTune);
+    expect(controller.cents, closeTo(0, 0.01));
+    expect(controller.detectedMidi, 50);
+  });
+
+  test('an automatic string change starts a fresh cents estimate', () {
+    controller.handleFrame(_frameForMidi(40, -40));
+    controller.handleFrame(_frameForMidi(45, 0));
+    expect(controller.resolvedStringIndex, 1);
+    expect(controller.state, TunerState.inTune);
+    expect(controller.cents, closeTo(0, 0.01));
+  });
+
+  test('a different string cannot inherit a false in-tune result', () {
+    controller.handleFrame(_frameForMidi(40, -18));
+    controller.handleFrame(_frameForMidi(45, 22));
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.cents, closeTo(22, 0.01));
+    controller.setShowHz(false);
+    expect(controller.cents, closeTo(22, 0.01));
+  });
+
+  test('invalid input cannot crash the pitch conversion', () {
+    for (final frequency in [double.nan, double.infinity, -1.0]) {
+      controller.handleFrame(
+        PitchFrame(
+          frequencyHz: frequency,
+          confidence: 1,
+          level: 0.4,
+          timestamp: DateTime(2026),
+        ),
+      );
+      expect(controller.state, TunerState.noSignal);
+    }
+  });
+
+  test(
+    'invalid selections and preset deletion cannot change the catalogue',
+    () {
+      final size = controller.tunings.length;
+      controller.selectString(2);
+      controller.selectString(-1);
+      controller.selectString(6);
+      controller.selectTuning('missing');
+      controller.deleteTuning('standard-e');
+      expect(controller.pinnedStringIndex, 2);
+      expect(controller.tunings, hasLength(size));
+      expect(controller.activeTuning.id, 'standard-e');
+    },
+  );
+
+  group('input lifecycle', () {
+    late TestPitchSource input;
+    late TunerController tuner;
+    setUp(() {
+      input = TestPitchSource();
+      tuner = TunerController(source: input, usesMicrophone: true);
+    });
+    tearDown(() => tuner.dispose());
+
+    test('denial stays stopped and the next start can succeed', () async {
+      input.startError = const MicrophonePermissionDenied();
+      await tuner.start();
+      expect(tuner.isListening, isFalse);
+      expect(tuner.listeningError, ListeningError.permissionDenied);
+      expect(input.input.hasListener, isFalse);
+      input.startError = null;
+      await tuner.start();
+      expect(tuner.isListening, isTrue);
+      expect(tuner.listeningError, isNull);
+      input.play(110);
+      expect(tuner.isInTune, isTrue);
+    });
+
+    test(
+      'stopping clears the level, ignores late input and keeps the pin',
+      () async {
+        tuner.selectString(1);
+        await tuner.start();
+        input.play(110);
+        await tuner.stop();
+        input.play(110);
+        expect(tuner.latestFrame, isNull);
+        expect(tuner.pinnedStringIndex, 1);
+        expect(tuner.state, TunerState.noSignal);
+        await tuner.start();
+        tuner.setA4(441);
+        expect(tuner.latestFrame, isNull);
+        expect(tuner.cents, isNull);
+      },
+    );
+
+    test(
+      'a stop while the input is opening waits for it and releases it once',
+      () async {
+        final opening = input.opening = Completer<void>();
+        final starting = tuner.start();
+        await tuner.start();
+        final stopping = tuner.stop();
+        expect(input.starts, 1);
+        expect(input.stops, 0);
+        opening.complete();
+        await Future.wait([starting, stopping]);
+        expect(input.stops, 1);
+        expect(tuner.isListening, isFalse);
+        expect(tuner.isStopping, isFalse);
+        expect(input.input.hasListener, isFalse);
+      },
+    );
+
+    test(
+      'an interruption releases the stream even if closing the device fails',
+      () async {
+        await tuner.start();
+        input.play(110);
+        input.failStop = true;
+        input.input.addError(StateError('Device lost'));
+        await pumpEventQueue();
+        expect(tuner.listeningError, ListeningError.interrupted);
+        expect(tuner.latestFrame, isNull);
+        expect(tuner.isListening, isFalse);
+        expect(input.input.hasListener, isFalse);
+        input.failStop = false;
+        await tuner.start();
+        expect(tuner.listeningError, isNull);
+      },
+    );
+  });
+
+  test('flat pitch against a pinned string is out of tune', () {
+    controller.selectString(2); // pin D3 in standard E
+    controller.handleFrame(_frameForMidi(50, -20));
+    controller.handleFrame(_frameForMidi(50, -20));
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.cents, closeTo(-20, 0.5));
+  });
+
+  test('playing another string while pinned reports wrongString', () {
+    controller.selectString(2); // pin D3
+    controller.handleFrame(_frameForMidi(55, 0)); // G3 instead
+    expect(controller.state, TunerState.wrongString);
+    expect(controller.resolvedStringIndex, 3);
+  });
+
+  test('silence resets to noSignal', () {
+    controller.handleFrame(_frameForMidi(45, 0));
+    controller.handleFrame(
+      PitchFrame(
+        frequencyHz: null,
+        confidence: 0,
+        level: 0.02,
+        timestamp: DateTime(2026),
+      ),
+    );
+    expect(controller.state, TunerState.noSignal);
+    expect(controller.cents, isNull);
+  });
+
+  test('low-confidence frames are ignored', () {
+    controller.handleFrame(
+      PitchFrame(
+        frequencyHz: 110,
+        confidence: 0.3,
+        level: 0.4,
+        timestamp: DateTime(2026),
+      ),
+    );
+    expect(controller.state, TunerState.noSignal);
+  });
+
+  test('selecting a tuning clears the pinned string', () {
+    controller.selectString(1);
+    controller.selectTuning('drop-d');
+    expect(controller.pinnedStringIndex, isNull);
+    expect(controller.activeTuning.name, 'Drop D');
+  });
+
+  test('feedback fires once per in-tune entry and honours settings', () {
+    final feedback = _FakeFeedback();
+    final c = TunerController(feedback: feedback);
+    addTearDown(c.dispose);
+
+    c.handleFrame(_frameForMidi(50, 0));
+    expect(feedback.inTuneCalls, 1);
+    expect(feedback.lastHaptics, isTrue);
+    expect(feedback.lastSound, isFalse);
+
+    // Still in tune: no new feedback.
+    c.handleFrame(_frameForMidi(50, 1));
+    expect(feedback.inTuneCalls, 1);
+
+    // Leave the window (sharp), then come back (smoothed over frames).
+    for (var i = 0; i < 3; i++) {
+      c.handleFrame(_frameForMidi(50, 30));
+    }
+    expect(c.state, TunerState.outOfTune);
+    c.updateSettings(
+      c.settings.copyWith(hapticsEnabled: false, feedbackSoundEnabled: true),
+    );
+    for (var i = 0; i < 5; i++) {
+      c.handleFrame(_frameForMidi(50, 0));
+    }
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 2);
+    expect(feedback.lastHaptics, isFalse);
+    expect(feedback.lastSound, isTrue);
+  });
+
+  test('feedback is disposed with the controller', () {
+    final feedback = _FakeFeedback();
+    final c = TunerController(feedback: feedback);
+    c.dispose();
+    expect(feedback.disposed, isTrue);
+  });
+
+  test('custom tuning can be added, selected and deleted', () {
+    final tuning = controller.addCustomTuning(
+      name: 'Minha',
+      stringMidis: const [38, 45, 50, 55],
+    );
+    expect(controller.activeTuning.id, tuning.id);
+    expect(controller.tunings.any((t) => t.id == tuning.id), isTrue);
+
+    controller.deleteTuning(tuning.id);
+    expect(controller.tunings.any((t) => t.id == tuning.id), isFalse);
+    expect(controller.activeTuning.id, 'standard-e');
+  });
+}

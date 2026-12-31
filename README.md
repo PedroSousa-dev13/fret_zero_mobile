@@ -1,1 +1,45 @@
-# fret_zero_mobile
+# FretZero
+
+Afinador de guitarra/baixo para telemóvel (Flutter, Android/iOS/Windows),
+offline e sem contas. Interface em português (pt-PT), visual técnico e
+minimalista de equipamento de estúdio/rack (escuro, plano, sem gradientes
+nem sombras, tipos numéricos monoespaçados).
+
+## Funcionalidades
+
+- Deteção pelo microfone (YIN, 28–400 Hz) com testes sintéticos de B0 a E4
+  e verificação do processamento de blocos de áudio de vários tamanhos
+- Afinações predefinidas: guitarra 6 (Standard E, Drop D, Eb, D Standard,
+  Drop C, DADGAD, Open G), 7 (Standard B, Drop A), 8 (Standard F#, Drop E),
+  9 (Standard C#) cordas; baixo 4 e 5 cordas; afinações personalizadas
+  (4–9 cordas) com favoritos e filtros
+- Seletor de cordas numeradas, da mais grave à mais aguda, com a 1.ª no
+  lado agudo. O modo Auto acompanha a corda mais próxima da nota detetada.
+- A escala mostra o desvio e a margem de tolerância. Quando se toca outra
+  corda, o aviso indica o alvo e a escala fica neutra.
+- Nota de referência sintetizada (tom dedilhado) para a corda fixada/detetada
+- Vibração e/ou som (chime) ao entrar na zona de afinação
+- Definições: referência A4 (430–450 Hz), tolerância (±1…15 cents),
+  notação (letras/solfejo), mostrar Hz/sugestão
+- Persistência local de definições, favoritos, afinações personalizadas e
+  afinação ativa (`shared_preferences`)
+- A captação para quando a aplicação deixa de estar visível. Para retomar,
+  prime **Ouvir**.
+
+## Desenvolvimento
+
+```powershell
+flutter pub get
+flutter analyze                  # tem de ficar limpo
+flutter test                     # testes de áudio, estado, persistência e interface
+flutter run -d windows           # pré-visualização no PC
+flutter build windows --debug    # build\windows\x64\runner\Debug\afinador.exe
+flutter build apk --release      # build\app\outputs\flutter-apk\app-release.apk (debug-signed)
+```
+
+Notas: o APK de release usa a assinatura de debug (sem chave de loja
+ainda); o build iOS precisa de macOS/Xcode. A calibração com guitarra real
+num telemóvel está pendente — é o próximo passo natural.
+
+Para detalhes de arquitetura, comandos e armadilhas, ver
+[`AGENTS.md`](AGENTS.md).

@@ -1,0 +1,405 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/preset_tunings.dart';
+import '../models/music_theory.dart';
+import '../models/pitch_reading.dart';
+import '../models/tuner_settings.dart';
+import '../models/tuning.dart';
+import '../services/mock_pitch_source.dart';
+import '../services/pitch_source.dart';
+import '../services/tuner_feedback.dart';
+import '../services/tuner_store.dart';
+
+enum ListeningError { permissionDenied, unavailable, interrupted }
+
+/// Owns all tuner state: active tuning, pinned string, settings and the
+/// latest (smoothed) pitch reading. The UI rebuilds from this notifier.
+class TunerController extends ChangeNotifier {
+  TunerController({
+    PitchSource? source,
+    this.usesMicrophone = false,
+    TunerStore? store,
+    TunerFeedback? feedback,
+  }) : _source = source ?? MockPitchSource(),
+       _store = store,
+       _feedback = feedback {
+    _tunings = List<Tuning>.of(PresetTunings.all);
+  }
+
+  final PitchSource _source;
+  final TunerStore? _store;
+  final TunerFeedback? _feedback;
+
+  /// True when the source captures real microphone audio (vs. the demo).
+  final bool usesMicrophone;
+  StreamSubscription<PitchFrame>? _subscription;
+
+  TunerSettings settings = const TunerSettings();
+
+  List<Tuning> _tunings = const [];
+  List<Tuning> get tunings => List<Tuning>.unmodifiable(_tunings);
+
+  String _activeTuningId = PresetTunings.standardEId;
+  Tuning get activeTuning {
+    for (final tuning in _tunings) {
+      if (tuning.id == _activeTuningId) return tuning;
+    }
+    return _tunings.first;
+  }
+
+  /// String the user pinned (null = Auto: follow the detected string).
+  int? pinnedStringIndex;
+
+  bool isListening = false;
+  ListeningError? listeningError;
+  Future<void>? _pendingStart;
+  bool _stopping = false;
+  bool _disposed = false;
+
+  bool get isStarting => isListening && _pendingStart != null;
+  bool get isStopping => _stopping;
+
+  // --- Latest reading -----------------------------------------------------
+  PitchFrame? latestFrame;
+  TunerState state = TunerState.noSignal;
+  int? detectedMidi;
+  int? resolvedStringIndex;
+  double? smoothedCents;
+
+  double? get cents => smoothedCents;
+
+  /// MIDI the gauge is currently centred on.
+  int? get targetMidi {
+    final tuning = activeTuning;
+    final pinned = pinnedStringIndex;
+    if (pinned != null && pinned >= 0 && pinned < tuning.stringCount) {
+      return tuning.stringMidis[pinned];
+    }
+    final resolved = resolvedStringIndex;
+    if (resolved != null && resolved < tuning.stringCount) {
+      return tuning.stringMidis[resolved];
+    }
+    return detectedMidi;
+  }
+
+  /// MIDI shown in big type (detected note wins, then target).
+  int? get displayMidi => detectedMidi ?? targetMidi;
+
+  bool get isInTune => state == TunerState.inTune;
+  bool get isWrongString => state == TunerState.wrongString;
+
+  // --- Persistence --------------------------------------------------------
+
+  TunerSnapshot _snapshot() {
+    return TunerSnapshot(
+      settings: settings,
+      activeTuningId: _activeTuningId,
+      favoriteIds: {
+        for (final tuning in _tunings)
+          if (tuning.isFavorite) tuning.id,
+      },
+      customTunings: [
+        for (final tuning in _tunings)
+          if (tuning.isCustom) tuning,
+      ],
+    );
+  }
+
+  void _persist() {
+    final store = _store;
+    if (store == null) return;
+    unawaited(store.save(_snapshot()));
+  }
+
+  /// Loads persisted settings, favourites, custom tunings and the active
+  /// tuning. Call once at startup before/after runApp.
+  Future<void> restore() async {
+    final store = _store;
+    if (store == null) return;
+    final snapshot = await store.load();
+    if (snapshot == null) return;
+    settings = snapshot.settings;
+    final favorites = snapshot.favoriteIds;
+    _tunings = [
+      for (final tuning in PresetTunings.all)
+        tuning.copyWith(isFavorite: favorites.contains(tuning.id)),
+      for (final tuning in snapshot.customTunings)
+        tuning.copyWith(isFavorite: favorites.contains(tuning.id)),
+    ];
+    _activeTuningId = _tunings.any((t) => t.id == snapshot.activeTuningId)
+        ? snapshot.activeTuningId
+        : PresetTunings.standardEId;
+    notifyListeners();
+  }
+
+  // --- Listening lifecycle ------------------------------------------------
+
+  Future<void> toggleListening() async {
+    if (isListening) {
+      await stop();
+    } else {
+      await start();
+    }
+  }
+
+  Future<void> start() async {
+    if (_disposed || isListening || _stopping) return;
+    listeningError = null;
+    _resetReading();
+    latestFrame = null;
+    isListening = true;
+    try {
+      _subscription = _source.frames.listen(
+        (frame) {
+          if (isListening && !_disposed) handleFrame(frame);
+        },
+        onError: (Object _) => _onInterrupted(),
+        onDone: _onInterrupted,
+      );
+      _pendingStart = _source.start();
+      notifyListeners();
+      await _pendingStart;
+    } catch (error) {
+      if (!_disposed && isListening) {
+        listeningError = error is MicrophonePermissionDenied
+            ? ListeningError.permissionDenied
+            : ListeningError.unavailable;
+        // A failed start must not leave the level or stream active.
+        _pendingStart = null;
+        await stop();
+      }
+    } finally {
+      _pendingStart = null;
+      if (!_disposed && isListening) notifyListeners();
+    }
+  }
+
+  void _onInterrupted() {
+    if (!isListening || _disposed) return;
+    listeningError = ListeningError.interrupted;
+    unawaited(stop());
+  }
+
+  Future<void> stop() async {
+    if (!isListening || _disposed) return;
+    _stopping = true;
+    isListening = false;
+    latestFrame = null;
+    _resetReading();
+    notifyListeners();
+    // Both sources use a broadcast stream. Cancelling detaches the listener
+    // immediately. The device itself is released by stop() below.
+    _subscription?.cancel().ignore();
+    _subscription = null;
+    try {
+      await _stopInput();
+    } catch (_) {
+      listeningError ??= ListeningError.interrupted;
+    } finally {
+      _stopping = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _stopInput() async {
+    final pending = _pendingStart;
+    try {
+      if (pending != null) await pending;
+    } finally {
+      if (!_disposed) await _source.stop();
+    }
+  }
+
+  // --- Frame processing ---------------------------------------------------
+
+  void handleFrame(PitchFrame frame) {
+    latestFrame = frame;
+
+    final freq = frame.frequencyHz;
+    if (freq == null ||
+        !freq.isFinite ||
+        freq <= 0 ||
+        !frame.confidence.isFinite ||
+        frame.confidence < settings.minConfidence) {
+      _resetReading();
+      notifyListeners();
+      return;
+    }
+
+    detectedMidi = MusicTheory.nearestMidi(freq, settings.a4Hz);
+    final tuning = activeTuning;
+
+    double centsToMidi(int midi) => MusicTheory.centsBetween(
+      freq,
+      MusicTheory.frequencyForMidi(midi, settings.a4Hz),
+    );
+
+    // Closest string of the active tuning.
+    var bestIndex = 0;
+    var bestAbs = double.infinity;
+    for (var i = 0; i < tuning.stringCount; i++) {
+      final abs = centsToMidi(tuning.stringMidis[i]).abs();
+      if (abs < bestAbs) {
+        bestAbs = abs;
+        bestIndex = i;
+      }
+    }
+
+    final pinned = pinnedStringIndex;
+    final pinnedIsFar =
+        pinned != null &&
+        pinned < tuning.stringCount &&
+        bestIndex != pinned &&
+        centsToMidi(tuning.stringMidis[pinned]).abs() > 50;
+
+    final targetIndex = pinnedIsFar ? bestIndex : (pinned ?? bestIndex);
+    if (targetIndex >= tuning.stringCount) return;
+
+    final rawCents = centsToMidi(tuning.stringMidis[targetIndex]);
+    // Deviations for different targets have different zero points.
+    final previous = resolvedStringIndex == targetIndex ? smoothedCents : null;
+    smoothedCents = previous == null
+        ? rawCents
+        : previous + (rawCents - previous) * 0.45;
+    resolvedStringIndex = targetIndex;
+
+    final wasInTune = state == TunerState.inTune;
+    if (pinnedIsFar) {
+      state = TunerState.wrongString;
+    } else if (smoothedCents!.abs() <= settings.toleranceCents) {
+      state = TunerState.inTune;
+    } else {
+      state = TunerState.outOfTune;
+    }
+    if (state == TunerState.inTune && !wasInTune) {
+      _feedback?.onInTune(
+        haptics: settings.hapticsEnabled,
+        sound: settings.feedbackSoundEnabled,
+      );
+    }
+    notifyListeners();
+  }
+
+  void _resetReading() {
+    state = TunerState.noSignal;
+    detectedMidi = null;
+    resolvedStringIndex = null;
+    smoothedCents = null;
+  }
+
+  void _reevaluate() {
+    smoothedCents = null;
+    final frame = latestFrame;
+    if (frame != null && isListening) {
+      handleFrame(frame);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  // --- User actions -------------------------------------------------------
+
+  void selectString(int? index) {
+    if (index != null && (index < 0 || index >= activeTuning.stringCount)) {
+      return;
+    }
+    pinnedStringIndex = index;
+    _reevaluate();
+  }
+
+  void selectTuning(String id) {
+    if (!_tunings.any((t) => t.id == id)) return;
+    _activeTuningId = id;
+    pinnedStringIndex = null;
+    _resetReading();
+    _reevaluate();
+    _persist();
+  }
+
+  void toggleFavorite(String id) {
+    _tunings = _tunings
+        .map((t) => t.id == id ? t.copyWith(isFavorite: !t.isFavorite) : t)
+        .toList();
+    notifyListeners();
+    _persist();
+  }
+
+  /// Adds a custom tuning, selects it and returns it.
+  Tuning addCustomTuning({
+    required String name,
+    required List<int> stringMidis,
+    bool isBass = false,
+  }) {
+    final tuning = Tuning(
+      id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
+      name: name.trim(),
+      stringMidis: List<int>.unmodifiable(stringMidis),
+      isCustom: true,
+      isBass: isBass,
+    );
+    _tunings = [..._tunings, tuning];
+    _activeTuningId = tuning.id;
+    pinnedStringIndex = null;
+    _resetReading();
+    notifyListeners();
+    _persist();
+    return tuning;
+  }
+
+  void deleteTuning(String id) {
+    if (!_tunings.any((t) => t.isCustom && t.id == id)) return;
+    _tunings = _tunings.where((t) => t.id != id).toList();
+    if (_activeTuningId == id) {
+      _activeTuningId = PresetTunings.standardEId;
+      pinnedStringIndex = null;
+      _resetReading();
+    }
+    notifyListeners();
+    _persist();
+  }
+
+  void updateSettings(TunerSettings value) {
+    final affectsPitch =
+        settings.a4Hz != value.a4Hz ||
+        settings.toleranceCents != value.toleranceCents ||
+        settings.minConfidence != value.minConfidence;
+    settings = value;
+    if (affectsPitch) {
+      _reevaluate();
+    } else {
+      notifyListeners();
+    }
+    _persist();
+  }
+
+  void setA4(double value) => updateSettings(settings.copyWith(a4Hz: value));
+
+  void setToleranceCents(int value) =>
+      updateSettings(settings.copyWith(toleranceCents: value));
+
+  void setNotation(Notation value) =>
+      updateSettings(settings.copyWith(notation: value));
+
+  void setShowHz(bool value) =>
+      updateSettings(settings.copyWith(showHz: value));
+
+  void setShowActionHint(bool value) =>
+      updateSettings(settings.copyWith(showActionHint: value));
+
+  void setHapticsEnabled(bool value) =>
+      updateSettings(settings.copyWith(hapticsEnabled: value));
+
+  void setFeedbackSoundEnabled(bool value) =>
+      updateSettings(settings.copyWith(feedbackSoundEnabled: value));
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _subscription?.cancel();
+    _source.dispose();
+    _feedback?.dispose();
+    super.dispose();
+  }
+}
