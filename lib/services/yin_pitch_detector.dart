@@ -30,7 +30,7 @@ class YinPitchDetector {
     this.minFrequency = defaultMinHz,
     this.maxFrequency = defaultMaxHz,
     this.threshold = 0.15,
-    this.minRms = 0.008,
+    this.minRms = 0.0015,
   });
 
   final int sampleRate;
@@ -41,6 +41,10 @@ class YinPitchDetector {
   final double threshold;
 
   /// Frames quieter than this RMS are treated as silence.
+  ///
+  /// Measured after the 700 Hz analysis low-pass, which removes most of a
+  /// pluck's energy: 0.0015 lets quiet, weak-fundamental plucks through while
+  /// staying above typical microphone self-noise and low-frequency rumble.
   final double minRms;
 
   /// Returns null for silence or clearly aperiodic frames.

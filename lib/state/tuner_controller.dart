@@ -72,6 +72,13 @@ class TunerController extends ChangeNotifier {
   double? get smoothedCents => _centsSmoother.value;
   double? get cents => smoothedCents;
 
+  final Set<int> _tunedStrings = <int>{};
+
+  /// Strings of the active tuning that reached the in-tune window while
+  /// manually pinned in this session. Cleared when the tuning or the A4
+  /// reference changes.
+  Set<int> get tunedStringIndices => Set<int>.unmodifiable(_tunedStrings);
+
   /// MIDI the gauge is currently centred on.
   int? get targetMidi {
     final tuning = activeTuning;
@@ -273,6 +280,11 @@ class TunerController extends ChangeNotifier {
     } else {
       state = TunerState.outOfTune;
     }
+    if (state == TunerState.inTune &&
+        pinned != null &&
+        targetIndex == pinned) {
+      _tunedStrings.add(pinned);
+    }
     if (state == TunerState.inTune && !wasInTune) {
       _feedback?.onInTune(
         haptics: settings.hapticsEnabled,
@@ -313,6 +325,7 @@ class TunerController extends ChangeNotifier {
     if (!_tunings.any((t) => t.id == id)) return;
     _activeTuningId = id;
     pinnedStringIndex = null;
+    _tunedStrings.clear();
     _resetReading();
     _reevaluate();
     _persist();
@@ -342,6 +355,7 @@ class TunerController extends ChangeNotifier {
     _tunings = [..._tunings, tuning];
     _activeTuningId = tuning.id;
     pinnedStringIndex = null;
+    _tunedStrings.clear();
     _resetReading();
     notifyListeners();
     _persist();
@@ -354,6 +368,7 @@ class TunerController extends ChangeNotifier {
     if (_activeTuningId == id) {
       _activeTuningId = PresetTunings.standardEId;
       pinnedStringIndex = null;
+      _tunedStrings.clear();
       _resetReading();
     }
     notifyListeners();
@@ -361,10 +376,13 @@ class TunerController extends ChangeNotifier {
   }
 
   void updateSettings(TunerSettings value) {
+    final a4Changed = settings.a4Hz != value.a4Hz;
     final affectsPitch =
-        settings.a4Hz != value.a4Hz ||
+        a4Changed ||
         settings.toleranceCents != value.toleranceCents ||
         settings.minConfidence != value.minConfidence;
+    // Strings tuned against the old reference no longer qualify.
+    if (a4Changed) _tunedStrings.clear();
     settings = value;
     if (affectsPitch) {
       _reevaluate();

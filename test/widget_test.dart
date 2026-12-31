@@ -3,6 +3,7 @@ import 'package:afinador/models/music_theory.dart';
 import 'package:afinador/services/pitch_source.dart';
 import 'package:afinador/services/tone_player.dart';
 import 'package:afinador/state/tuner_controller.dart';
+import 'package:afinador/theme/app_theme.dart';
 import 'package:afinador/widgets/cents_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -308,6 +309,43 @@ void main() {
     final save = find.widgetWithText(FilledButton, 'Guardar afinação');
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     expect(controller.activeTuning.isCustom, isFalse);
+  });
+
+  testWidgets('pinned strings earn a green square once tuned', (tester) async {
+    _phone(tester);
+    final input = TestPitchSource();
+    final controller = TunerController(source: input, usesMicrophone: true);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(AfinadorApp(controller: controller));
+    await tester.tap(find.text('Ouvir'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('E2'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsNothing);
+    input.play(MusicTheory.frequencyForMidi(40, 440));
+    await tester.pump();
+
+    final lowE = find.byKey(const ValueKey('tuned-indicator-0'));
+    expect(lowE, findsOneWidget);
+    final marker = tester.widget<Container>(lowE);
+    expect((marker.decoration! as BoxDecoration).color, AppColors.inTune);
+    expect(tester.takeException(), isNull);
+
+    // Pin the next string and tune it; both markers stay visible.
+    await tester.tap(find.text('A2'));
+    await tester.pumpAndSettle();
+    input.play(110);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tuned-indicator-1')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Changing tuning starts a fresh checklist.
+    controller.selectTuning('drop-d');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsNothing);
+    expect(find.byKey(const ValueKey('tuned-indicator-1')), findsNothing);
   });
 
   testWidgets('custom tuning deletion requires confirmation', (tester) async {

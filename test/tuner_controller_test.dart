@@ -303,4 +303,64 @@ void main() {
     expect(controller.tunings.any((t) => t.id == tuning.id), isFalse);
     expect(controller.activeTuning.id, 'standard-e');
   });
+
+  test('manually tuned strings keep a marker until tuning or A4 changes', () {
+    // Auto mode detects the string but does not mark manual progress.
+    controller.handleFrame(_frameForMidi(45, 0));
+    expect(controller.tunedStringIndices, isEmpty);
+
+    controller.selectString(1); // pin A2
+    controller.handleFrame(_frameForMidi(45, 0));
+    expect(controller.state, TunerState.inTune);
+    expect(controller.tunedStringIndices, {1});
+
+    // Drifting out of tune does not erase the completed marker.
+    for (var i = 0; i < 4; i++) {
+      controller.handleFrame(_frameForMidi(45, 35));
+    }
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.tunedStringIndices, {1});
+
+    // A different string while pinned is wrong-string and marks nothing.
+    controller.selectString(2); // pin D3
+    controller.handleFrame(_frameForMidi(45, 0));
+    expect(controller.state, TunerState.wrongString);
+    expect(controller.tunedStringIndices, {1});
+
+    controller.selectString(2);
+    controller.handleFrame(_frameForMidi(50, 0));
+    expect(controller.tunedStringIndices, {1, 2});
+
+    // Changing the A4 reference invalidates previous tuning progress.
+    controller.setA4(442);
+    expect(controller.tunedStringIndices, isEmpty);
+
+    // Tolerance changes do not invalidate it.
+    controller.selectString(1);
+    controller.handleFrame(
+      PitchFrame(
+        frequencyHz: MusicTheory.frequencyForMidi(45, 442),
+        confidence: 0.95,
+        level: 0.6,
+        timestamp: DateTime(2026),
+      ),
+    );
+    expect(controller.tunedStringIndices, {1});
+    controller.setToleranceCents(10);
+    expect(controller.tunedStringIndices, {1});
+
+    // Switching tuning clears markers for the new target set.
+    controller.selectTuning('drop-d');
+    expect(controller.tunedStringIndices, isEmpty);
+
+    // Creating and selecting a custom tuning also starts clean.
+    controller.selectString(0);
+    controller.handleFrame(_frameForMidi(38, 0)); // D2 in Drop D
+    expect(controller.tunedStringIndices, {0});
+    controller.addCustomTuning(
+      name: 'Minha',
+      stringMidis: const [38, 45, 50, 55],
+    );
+    expect(controller.tunedStringIndices, isEmpty);
+  });
 }

@@ -130,6 +130,7 @@ class _Stage extends StatelessWidget {
                         inTuneIndex: state == TunerState.inTune
                             ? detected
                             : null,
+                        tunedIndices: controller.tunedStringIndices,
                         onSelected: controller.selectString,
                       ),
                     ],

@@ -12,6 +12,27 @@ import 'tone_synth.dart';
 class TonePlayer {
   TonePlayer({AudioPlayer? player}) : _player = player ?? AudioPlayer();
 
+  /// Audio context for the short in-app tones.
+  ///
+  /// On Android the plugin default (`audioFocus: gain`) makes
+  /// `record_android`'s focus listener pause the active microphone recording
+  /// and never resume it. Requesting no focus keeps capture alive while a
+  /// reference note or the in-tune chime plays. On iOS the session stays in
+  /// `playAndRecord` (matching `record_ios`) and mixes with the active
+  /// recorder instead of replacing it with `playback`.
+  static final AudioContext playbackContext = AudioContext(
+    android: const AudioContextAndroid(audioFocus: AndroidAudioFocus.none),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.playAndRecord,
+      options: const {
+        AVAudioSessionOptions.mixWithOthers,
+        AVAudioSessionOptions.defaultToSpeaker,
+        AVAudioSessionOptions.allowBluetooth,
+        AVAudioSessionOptions.allowBluetoothA2DP,
+      },
+    ),
+  );
+
   final AudioPlayer _player;
   final Map<String, String> _files = {};
   bool _disposed = false;
@@ -42,7 +63,7 @@ class TonePlayer {
     if (path == null || _disposed) return;
     try {
       await _player.stop();
-      await _player.play(DeviceFileSource(path));
+      await _player.play(DeviceFileSource(path), ctx: playbackContext);
     } catch (_) {
       // Audio output unavailable: ignore.
     }

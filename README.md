@@ -8,7 +8,7 @@ nem sombras, tipos numéricos monoespaçados).
 ## Download (Android)
 
 APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
-(`FretZero-1.0.2.apk`, Android 7.0 ou mais recente; build de sideload assinada
+(`FretZero-1.0.3.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
 ## Funcionalidades
@@ -17,6 +17,13 @@ com o certificado de debug do Android).
   cada 32 ms, filtro passa-baixo de 700 Hz e suavização adaptativa) com
   testes sintéticos de B0 a E4 (≤ 3 cents, incluindo notas inarmónicas com
   ruído) e verificação do processamento de blocos de áudio de vários tamanhos
+- Limiar de silêncio baixo (RMS filtrado 0,0015) para plucks suaves e cordas
+  agudas com fundamental fraco, mantendo a rejeição de ruído branco/rosa/marrom
+- A captação continua durante a nota de referência e o chime: o áudio da
+  aplicação não pede foco de áudio no Android e mantém a sessão `playAndRecord`
+  no iOS
+- Cada corda fixada que entra na zona de afinação ganha um quadrado verde na
+  barra de cordas durante a sessão (limpa ao mudar de afinação ou de A4)
 - Afinações predefinidas: guitarra 6 (Standard E, Drop D, Eb, D Standard,
   Drop C, DADGAD, Open G), 7 (Standard B, Drop A), 8 (Standard F#, Drop E),
   9 (Standard C#) cordas; baixo 4 e 5 cordas; afinações personalizadas

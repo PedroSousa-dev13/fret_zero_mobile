@@ -65,6 +65,43 @@ Float32List _pluckedString48(
   return out;
 }
 
+/// Quiet 48 kHz pluck with a thin fundamental (-20 dB against the harmonics),
+/// normalized to [targetRms] full-band before adding uniform broadband noise
+/// of ±[noise] peak. Models a softly plucked string with weak fundamental
+/// content picked up by a phone microphone.
+Float32List _quietPluckedString48(
+  double frequencyHz, {
+  required int length,
+  double targetRms = 0.008,
+  double noise = 0.0005,
+  int seed = 1,
+}) {
+  final raw = Float32List(length);
+  var sumSquares = 0.0;
+  for (var i = 0; i < length; i++) {
+    final t = i / 48000;
+    final envelope = math.min(1.0, t / 0.008) * math.exp(-t * 1.2);
+    var value = 0.0;
+    for (var h = 1; h <= 16; h++) {
+      final partial = frequencyHz * h * math.sqrt(1 + 5e-5 * h * h);
+      if (partial >= 24000) continue;
+      final amplitude = (h == 1 ? 0.1 : 1.0) / math.pow(h, 1.1).toDouble();
+      value += amplitude * math.sin(2 * math.pi * partial * t + h * 0.7);
+    }
+    raw[i] = value * envelope;
+    sumSquares += raw[i] * raw[i];
+  }
+  final scale = sumSquares == 0
+      ? 0.0
+      : targetRms / math.sqrt(sumSquares / length);
+  final random = math.Random(seed);
+  final out = Float32List(length);
+  for (var i = 0; i < length; i++) {
+    out[i] = raw[i] * scale + (random.nextDouble() * 2 - 1) * noise;
+  }
+  return out;
+}
+
 Uint8List _pcm16(Float32List samples) {
   final data = ByteData(samples.length * 2);
   for (var i = 0; i < samples.length; i++) {
@@ -216,6 +253,34 @@ void main() {
       }
     });
 
+    test('quiet thin-fundamental plucks across the string range are detected', () {
+      const midis = [23, 25, 28, 30, 33, 35, 38, 40, 43, 45, 50, 55, 59, 64];
+      for (final midi in midis) {
+        final target = MusicTheory.frequencyForMidi(midi, 440);
+        final bytes = _pcm16(
+          _quietPluckedString48(target, length: 48000, seed: 1),
+        );
+        final windows = pipeline().add(bytes).toList();
+        // ~0.38 s to ~0.93 s, after the onset and before the tail dies out.
+        for (var i = 8; i < windows.length; i++) {
+          final detection = detector.detect(windows[i]);
+          expect(detection, isNotNull, reason: 'MIDI $midi window $i');
+          expect(
+            detection!.confidence,
+            greaterThan(0.6),
+            reason: 'MIDI $midi window $i',
+          );
+          // Sensitivity guard: at this level onset/noise frames can wobble a
+          // few cents; the sub-3-cent calibration tests above cover precision.
+          final error = MusicTheory.centsBetween(
+            detection.frequencyHz,
+            target,
+          ).abs();
+          expect(error, lessThan(5), reason: 'MIDI $midi window $i');
+        }
+      }
+    });
+
     test('a steady noisy E2 settles with sub-cent jitter', () {
       final target =
           MusicTheory.frequencyForMidi(40, 440) *
@@ -267,6 +332,49 @@ void main() {
       }
       final detection = detector.detect(noise);
       expect(detection == null || detection.confidence < 0.6, isTrue);
+    });
+
+    test('loud low-frequency rumble never reports a note', () {
+      // Leaky-integrated white noise (brown-ish), 0.02 RMS (-34 dBFS).
+      final random = math.Random(99);
+      final noise = Float32List(48000);
+      var state = 0.0;
+      var sumSquares = 0.0;
+      for (var i = 0; i < noise.length; i++) {
+        state = (state + 0.02 * (random.nextDouble() * 2 - 1)) / 1.02;
+        noise[i] = state;
+        sumSquares += state * state;
+      }
+      final scale = 0.02 / math.sqrt(sumSquares / noise.length);
+      for (var i = 0; i < noise.length; i++) {
+        noise[i] *= scale;
+      }
+      final frames = PcmPitchWindows(
+        factor: 6,
+        windowSize: 1024,
+        hopSize: 256,
+      ).add(_pcm16(noise)).toList();
+      expect(frames, isNotEmpty);
+      for (final window in frames) {
+        final detection = detector.detect(window);
+        expect(detection == null || detection.confidence < 0.6, isTrue);
+      }
+    });
+
+    test('silence gate sits between mic noise and quiet plucks', () {
+      Float32List sine(double rms) => Float32List.fromList([
+        for (var i = 0; i < 2048; i++)
+          rms * math.sqrt(2) * math.sin(2 * math.pi * 110 * i / 8000),
+      ]);
+      final fresh = YinPitchDetector(sampleRate: 8000);
+      expect(fresh.minRms, 0.0015);
+      expect(fresh.detect(sine(0.0012)), isNull);
+      final quiet = fresh.detect(sine(0.003));
+      expect(quiet, isNotNull);
+      expect(
+        MusicTheory.centsBetween(quiet!.frequencyHz, 110).abs(),
+        lessThan(1),
+      );
     });
   });
 

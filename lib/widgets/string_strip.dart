@@ -16,6 +16,7 @@ class StringStrip extends StatelessWidget {
     required this.pinnedIndex,
     required this.highlightedIndex,
     required this.inTuneIndex,
+    required this.tunedIndices,
     required this.onSelected,
     this.compact = false,
   });
@@ -25,6 +26,9 @@ class StringStrip extends StatelessWidget {
   final int? pinnedIndex;
   final int? highlightedIndex;
   final int? inTuneIndex;
+
+  /// Strings already tuned in manual (pinned) mode; each gets a green square.
+  final Set<int> tunedIndices;
   final ValueChanged<int?> onSelected;
   final bool compact;
 
@@ -57,6 +61,7 @@ class StringStrip extends StatelessWidget {
                 width: width,
                 height: compact ? 52 : 58 + 14 * (scale.clamp(1, 2) - 1),
                 child: _StringKey(
+                  index: i,
                   number: i == -1 ? null : tuning.stringCount - i,
                   label: i == -1
                       ? 'Auto'
@@ -67,6 +72,7 @@ class StringStrip extends StatelessWidget {
                   selected: i == -1 ? pinnedIndex == null : pinnedIndex == i,
                   highlighted: highlightedIndex == i,
                   inTune: inTuneIndex == i,
+                  tuned: tunedIndices.contains(i),
                   onTap: () => onSelected(i == -1 ? null : i),
                 ),
               ),
@@ -79,19 +85,23 @@ class StringStrip extends StatelessWidget {
 
 class _StringKey extends StatelessWidget {
   const _StringKey({
+    required this.index,
     required this.number,
     required this.label,
     required this.selected,
     required this.highlighted,
     required this.inTune,
+    required this.tuned,
     required this.onTap,
   });
 
+  final int index;
   final int? number;
   final String label;
   final bool selected;
   final bool highlighted;
   final bool inTune;
+  final bool tuned;
   final VoidCallback onTap;
 
   @override
@@ -113,7 +123,9 @@ class _StringKey extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: number == null ? 'Automático' : 'Corda $number, $label',
+      label: number == null
+          ? 'Automático'
+          : 'Corda $number, $label${tuned ? ', afinada' : ''}',
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -136,13 +148,30 @@ class _StringKey extends StatelessWidget {
                   if (number == null)
                     Icon(Icons.center_focus_strong, size: 15, color: secondary)
                   else
-                    Text(
-                      '$number',
-                      style: AppTypography.mono(
-                        fontSize: 11,
-                        height: 1.25,
-                        color: secondary,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$number',
+                          style: AppTypography.mono(
+                            fontSize: 11,
+                            height: 1.25,
+                            color: secondary,
+                          ),
+                        ),
+                        if (tuned) ...[
+                          const SizedBox(width: 4),
+                          Container(
+                            key: ValueKey('tuned-indicator-$index'),
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: AppColors.inTune,
+                              borderRadius: BorderRadius.circular(1),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   const SizedBox(height: 4),
                   Text(

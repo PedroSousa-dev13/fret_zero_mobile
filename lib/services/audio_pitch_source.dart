@@ -8,6 +8,27 @@ import 'dsp.dart';
 import 'pitch_source.dart';
 import 'yin_pitch_detector.dart';
 
+/// Recording settings for the microphone pitch engine.
+///
+/// [AudioInterruptionMode.none] stops `record_android` from requesting audio
+/// focus (and pausing capture on focus loss), so the microphone keeps
+/// streaming while the app plays a reference note or the in-tune chime. The
+/// app already releases the microphone when it leaves the screen.
+///
+/// No echo cancellation, noise suppression or automatic gain: those device
+/// effects distort sustained tones and duck quiet plucks.
+RecordConfig buildPitchRecordConfig({required int sampleRate}) {
+  return RecordConfig(
+    encoder: AudioEncoder.pcm16bits,
+    sampleRate: sampleRate,
+    numChannels: 1,
+    autoGain: false,
+    echoCancel: false,
+    noiseSuppress: false,
+    audioInterruption: AudioInterruptionMode.none,
+  );
+}
+
 /// Real microphone pitch engine.
 ///
 /// Captures mono PCM16 with the `record` plugin, decimates 48 kHz → 8 kHz
@@ -59,13 +80,7 @@ class AudioPitchSource implements PitchSource {
     }
     _windows.clear();
     final stream = await _recorder.startStream(
-      RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: inputSampleRate,
-        numChannels: 1,
-        echoCancel: false,
-        noiseSuppress: false,
-      ),
+      buildPitchRecordConfig(sampleRate: inputSampleRate),
     );
     _running = true;
     _subscription = stream.listen(
