@@ -213,11 +213,36 @@ void main() {
     expect(controller.cents!.abs(), lessThan(1));
   });
 
-  test('playing another string while pinned reports wrongString', () {
+  test('a pinned string stays the target however far the pitch is', () {
     controller.selectString(2); // pin D3
-    controller.handleFrame(_frameForMidi(55, 0)); // G3 instead
-    expect(controller.state, TunerState.wrongString);
-    expect(controller.resolvedStringIndex, 3);
+    controller.handleFrame(_frameForMidi(55, 0)); // G3 is 500 c sharp of D3
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.resolvedStringIndex, 2);
+    expect(controller.targetMidi, 50);
+    expect(controller.displayMidi, 50);
+    expect(controller.cents, closeTo(500, 0.5));
+
+    controller.handleFrame(
+      PitchFrame(
+        frequencyHz: null,
+        confidence: 0,
+        level: 0,
+        timestamp: DateTime(2026),
+      ),
+    );
+    controller.selectString(1); // pin A2
+    controller.handleFrame(_frameForMidi(38, 0)); // D2 is 700 c flat of A2
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.resolvedStringIndex, 1);
+    expect(controller.targetMidi, 45);
+    expect(controller.displayMidi, 45);
+    expect(controller.cents, closeTo(-700, 0.5));
+
+    // Only Auto follows the closest string.
+    controller.selectString(null);
+    controller.handleFrame(_frameForMidi(50, 0)); // D3
+    expect(controller.resolvedStringIndex, 2);
+    expect(controller.state, TunerState.inTune);
   });
 
   test('silence resets to noSignal', () {
@@ -321,14 +346,18 @@ void main() {
     expect(controller.state, TunerState.outOfTune);
     expect(controller.tunedStringIndices, {1});
 
-    // A different string while pinned is wrong-string and marks nothing.
+    // A different string while pinned stays on D3 and marks nothing.
     controller.selectString(2); // pin D3
     controller.handleFrame(_frameForMidi(45, 0));
-    expect(controller.state, TunerState.wrongString);
+    expect(controller.state, TunerState.outOfTune);
+    expect(controller.resolvedStringIndex, 2);
+    expect(controller.cents, closeTo(-500, 0.5));
     expect(controller.tunedStringIndices, {1});
 
-    controller.selectString(2);
-    controller.handleFrame(_frameForMidi(50, 0));
+    for (var i = 0; i < 3; i++) {
+      controller.handleFrame(_frameForMidi(50, 0));
+    }
+    expect(controller.state, TunerState.inTune);
     expect(controller.tunedStringIndices, {1, 2});
 
     // Changing the A4 reference invalidates previous tuning progress.

@@ -8,7 +8,7 @@ nem sombras, tipos numéricos monoespaçados).
 ## Download (Android)
 
 APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
-(`FretZero-1.0.3.apk`, Android 7.0 ou mais recente; build de sideload assinada
+(`FretZero-1.0.4.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
 ## Funcionalidades
@@ -22,16 +22,19 @@ com o certificado de debug do Android).
 - A captação continua durante a nota de referência e o chime: o áudio da
   aplicação não pede foco de áudio no Android e mantém a sessão `playAndRecord`
   no iOS
-- Cada corda fixada que entra na zona de afinação ganha um quadrado verde na
-  barra de cordas durante a sessão (limpa ao mudar de afinação ou de A4)
+- Cada corda fixada que entra na zona de afinação fica com o botão contornado
+  a verde na barra de cordas durante a sessão (limpa ao mudar de afinação ou
+  de A4)
 - Afinações predefinidas: guitarra 6 (Standard E, Drop D, Eb, D Standard,
   Drop C, DADGAD, Open G), 7 (Standard B, Drop A), 8 (Standard F#, Drop E),
   9 (Standard C#) cordas; baixo 4 e 5 cordas; afinações personalizadas
   (4–9 cordas) com favoritos e filtros
 - Seletor de cordas numeradas, da mais grave à mais aguda, com a 1.ª no
   lado agudo. O modo Auto acompanha a corda mais próxima da nota detetada.
-- A escala mostra o desvio e a margem de tolerância. Quando se toca outra
-  corda, o aviso indica o alvo e a escala fica neutra.
+  Com uma corda fixada, essa corda é o alvo único: mesmo muito desafinada,
+  a leitura, a escala e a indicação apertar/afrouxar centram-se sempre nela
+  e nunca saltam para outra corda.
+- A escala mostra o desvio e a margem de tolerância.
 - Nota de referência sintetizada (tom dedilhado) para a corda fixada/detetada
 - Vibração e/ou som (chime) ao entrar na zona de afinação
 - Definições: referência A4 (430–450 Hz), tolerância (±1…15 cents),

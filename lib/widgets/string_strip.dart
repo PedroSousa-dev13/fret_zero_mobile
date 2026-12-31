@@ -27,7 +27,8 @@ class StringStrip extends StatelessWidget {
   final int? highlightedIndex;
   final int? inTuneIndex;
 
-  /// Strings already tuned in manual (pinned) mode; each gets a green square.
+  /// Strings already tuned in manual (pinned) mode; their keys keep a green
+  /// border for the session.
   final Set<int> tunedIndices;
   final ValueChanged<int?> onSelected;
   final bool compact;
@@ -106,7 +107,10 @@ class _StringKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final border = inTune
+    // Green border both while a reading is in tune and for the rest of the
+    // session once a manually pinned string has reached the in-tune window.
+    final green = inTune || tuned;
+    final border = green
         ? AppColors.inTune
         : selected
         ? AppColors.active
@@ -115,7 +119,7 @@ class _StringKey extends StatelessWidget {
         : AppColors.surfaceBorder;
     final ink = selected
         ? AppColors.onActive
-        : inTune
+        : green
         ? AppColors.inTune
         : AppColors.textPrimary;
     final secondary = selected ? AppColors.onActive : AppColors.textSecondary;
@@ -129,11 +133,12 @@ class _StringKey extends StatelessWidget {
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
+        key: ValueKey('string-key-$index'),
         animationDuration: Duration.zero,
         color: selected ? AppColors.active : AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
-          side: BorderSide(color: border, width: inTune ? 2 : 1),
+          side: BorderSide(color: border, width: green ? 2 : 1),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -148,30 +153,13 @@ class _StringKey extends StatelessWidget {
                   if (number == null)
                     Icon(Icons.center_focus_strong, size: 15, color: secondary)
                   else
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$number',
-                          style: AppTypography.mono(
-                            fontSize: 11,
-                            height: 1.25,
-                            color: secondary,
-                          ),
-                        ),
-                        if (tuned) ...[
-                          const SizedBox(width: 4),
-                          Container(
-                            key: ValueKey('tuned-indicator-$index'),
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: AppColors.inTune,
-                              borderRadius: BorderRadius.circular(1),
-                            ),
-                          ),
-                        ],
-                      ],
+                    Text(
+                      '$number',
+                      style: AppTypography.mono(
+                        fontSize: 11,
+                        height: 1.25,
+                        color: secondary,
+                      ),
                     ),
                   const SizedBox(height: 4),
                   Text(

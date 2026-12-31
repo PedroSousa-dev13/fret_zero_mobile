@@ -68,11 +68,7 @@ class _CentsScalePainter extends CustomPainter {
         cents != null &&
         (state == TunerState.inTune || state == TunerState.outOfTune);
     final inTune = state == TunerState.inTune;
-    final color = AppTuningColors.forCents(
-      cents,
-      inTune: inTune,
-      wrongString: false,
-    );
+    final color = AppTuningColors.forCents(cents, inTune: inTune);
     final paint = Paint()..color = AppColors.tickInactive;
     canvas.drawLine(
       Offset(margin, baseline),

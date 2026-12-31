@@ -91,7 +91,7 @@ class MockPitchSource implements PitchSource {
     silence(2);
     pluck(50, [-28, -13, -2, 0]); // D3 lands in tune
     silence(2);
-    pluck(55, [-6, 4]); // G3 — handy for the "wrong string" state
+    pluck(55, [-6, 4]); // G3
     silence(2);
     pluck(59, [15, 3]); // B3
     silence(3);

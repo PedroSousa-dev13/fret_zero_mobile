@@ -62,7 +62,6 @@ class _Stage extends StatelessWidget {
     final pinned = controller.pinnedStringIndex;
     final listening = controller.isListening;
     final state = listening ? controller.state : TunerState.noSignal;
-    final wrongString = state == TunerState.wrongString;
     final detected = listening ? controller.resolvedStringIndex : null;
     final pinnedNote = pinned == null
         ? null
@@ -144,13 +143,10 @@ class _Stage extends StatelessWidget {
                       CentsScale(
                         compact: compact,
                         state: state,
-                        cents: listening && !wrongString
-                            ? controller.cents
-                            : null,
+                        cents: listening ? controller.cents : null,
                         toleranceCents: settings.toleranceCents,
                       ),
                       if (settings.showActionHint ||
-                          wrongString ||
                           controller.listeningError != null) ...[
                         SizedBox(height: compact ? 6 : 20),
                         ActionHint(
@@ -193,15 +189,10 @@ class _Readout extends StatelessWidget {
     final pinned = controller.pinnedStringIndex;
     final live = controller.isListening && controller.cents != null;
     final target = pinned ?? (live ? controller.resolvedStringIndex : null);
-    final wrong = live && controller.isWrongString;
     final inTune = live && controller.isInTune;
     final midi = controller.displayMidi;
-    final cents = live && !wrong ? controller.cents : null;
-    final stateColor = AppTuningColors.forCents(
-      cents,
-      inTune: inTune,
-      wrongString: wrong,
-    );
+    final cents = live ? controller.cents : null;
+    final stateColor = AppTuningColors.forCents(cents, inTune: inTune);
     final enlarged = MediaQuery.textScalerOf(context).scale(14) > 18;
     final noteSize = compact ? (enlarged ? 74.0 : 96.0) : 136.0;
     final hasError = controller.listeningError != null;
@@ -220,8 +211,6 @@ class _Readout extends StatelessWidget {
     final String caption;
     if (hasError && pinned == null) {
       caption = 'Microfone inativo';
-    } else if (wrong) {
-      caption = 'Corda errada · Alvo $targetName';
     } else if (target == null) {
       caption = controller.isListening
           ? 'À espera de sinal'
@@ -235,7 +224,7 @@ class _Readout extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (midi != null) _Caption(caption, warning: wrong),
+        if (midi != null) _Caption(caption),
         SizedBox(
           height: noteSize + (compact ? 8 : 20),
           child: midi == null
@@ -310,20 +299,19 @@ String _formatCents(double cents) {
 }
 
 class _Caption extends StatelessWidget {
-  const _Caption(this.text, {this.warning = false});
+  const _Caption(this.text);
   final String text;
-  final bool warning;
 
   @override
   Widget build(BuildContext context) {
     return Text(
       text,
       textAlign: TextAlign.center,
-      style: TextStyle(
+      style: const TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.25,
-        color: warning ? AppColors.close : AppColors.textSecondary,
+        color: AppColors.textSecondary,
       ),
     );
   }

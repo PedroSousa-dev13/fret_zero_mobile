@@ -4,8 +4,8 @@ import '../models/pitch_reading.dart';
 import '../state/tuner_controller.dart';
 import '../theme/app_theme.dart';
 
-/// One instruction at a time. Input failures and a wrong target are always
-/// visible, even when optional tuning advice has been turned off.
+/// One instruction at a time. Input failures are always visible, even when
+/// optional tuning advice has been turned off.
 class ActionHint extends StatelessWidget {
   const ActionHint({
     super.key,
@@ -54,18 +54,12 @@ class ActionHint extends StatelessWidget {
     final color = AppTuningColors.forCents(
       cents,
       inTune: state == TunerState.inTune,
-      wrongString: state == TunerState.wrongString,
     );
     return switch (state) {
       TunerState.noSignal || TunerState.detecting => (
         Icons.music_note_outlined,
         pinnedNote == null ? 'Toca uma corda…' : 'Toca a corda $pinnedNote',
         neutral,
-      ),
-      TunerState.wrongString => (
-        Icons.warning_amber_rounded,
-        'Toca $pinnedNote ou usa Auto',
-        color,
       ),
       TunerState.inTune => (Icons.check_rounded, 'Corda afinada', color),
       TunerState.outOfTune =>

@@ -35,7 +35,4 @@ enum TunerState {
 
   /// Pitch detected, outside tolerance.
   outOfTune,
-
-  /// A string is pinned but another string was played.
-  wrongString,
 }

@@ -1,5 +1,6 @@
 import 'package:afinador/app.dart';
 import 'package:afinador/models/music_theory.dart';
+import 'package:afinador/models/pitch_reading.dart';
 import 'package:afinador/services/pitch_source.dart';
 import 'package:afinador/services/tone_player.dart';
 import 'package:afinador/state/tuner_controller.dart';
@@ -146,7 +147,7 @@ void main() {
   });
 
   testWidgets(
-    'reference, wrong string and stopped meter reflect the real target',
+    'reference, pinned focus and stopped meter reflect the real target',
     (tester) async {
       _phone(tester);
       final input = TestPitchSource();
@@ -165,15 +166,35 @@ void main() {
       expect(speaker.lastHz, closeTo(82.407, 0.01));
       await tester.tap(find.text('Ouvir'));
       await tester.pumpAndSettle();
+
+      // Playing A2 while E2 is pinned must keep E2 as the only target.
       input.play(110);
       await tester.pump();
-      expect(find.text('Corda errada · Alvo E2'), findsOneWidget);
+      expect(controller.pinnedStringIndex, 0);
+      expect(controller.resolvedStringIndex, 0);
+      expect(controller.state, TunerState.outOfTune);
+      expect(find.text('6.ª corda · Alvo E2'), findsOneWidget);
+      expect(find.text('+500 cents'), findsOneWidget);
+      expect(find.text('Afrouxa a corda'), findsOneWidget);
+      final otherKey = tester.widget<Material>(
+        find.byKey(const ValueKey('string-key-1')),
+      );
+      expect(
+        (otherKey.shape! as RoundedRectangleBorder).side.color,
+        AppColors.surfaceBorder,
+      );
+      final scale = tester.widget<CentsScale>(find.byType(CentsScale));
+      expect(scale.cents, closeTo(500, 0.1));
+      expect(scale.state, TunerState.outOfTune);
       expect(find.text('60%'), findsOneWidget);
-      expect(tester.widget<CentsScale>(find.byType(CentsScale)).cents, isNull);
       await tester.tap(reference);
       expect(speaker.lastHz, closeTo(82.407, 0.01));
+
+      // Auto follows the 110 Hz signal instead.
       await tester.tap(find.text('Auto'));
       await tester.pumpAndSettle();
+      expect(controller.pinnedStringIndex, isNull);
+      expect(controller.resolvedStringIndex, 1);
       expect(find.text('Corda afinada'), findsOneWidget);
       await tester.tap(reference);
       expect(speaker.lastHz, closeTo(110, 0.01));
@@ -311,7 +332,7 @@ void main() {
     expect(controller.activeTuning.isCustom, isFalse);
   });
 
-  testWidgets('pinned strings earn a green square once tuned', (tester) async {
+  testWidgets('pinned strings keep a green border once tuned', (tester) async {
     _phone(tester);
     final input = TestPitchSource();
     final controller = TunerController(source: input, usesMicrophone: true);
@@ -320,32 +341,52 @@ void main() {
     await tester.tap(find.text('Ouvir'));
     await tester.pumpAndSettle();
 
+    Color borderOf(int index) {
+      final material = tester.widget<Material>(
+        find.byKey(ValueKey('string-key-$index')),
+      );
+      return (material.shape! as RoundedRectangleBorder).side.color;
+    }
+
     await tester.tap(find.text('E2'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsNothing);
+    // Pinned but not yet tuned: selected white border, no green.
+    expect(borderOf(0), AppColors.active);
     input.play(MusicTheory.frequencyForMidi(40, 440));
     await tester.pump();
-
-    final lowE = find.byKey(const ValueKey('tuned-indicator-0'));
-    expect(lowE, findsOneWidget);
-    final marker = tester.widget<Container>(lowE);
-    expect((marker.decoration! as BoxDecoration).color, AppColors.inTune);
+    expect(controller.tunedStringIndices, {0});
+    expect(borderOf(0), AppColors.inTune);
     expect(tester.takeException(), isNull);
 
-    // Pin the next string and tune it; both markers stay visible.
+    // Pin the next string and tune it; both buttons keep a green border.
     await tester.tap(find.text('A2'));
     await tester.pumpAndSettle();
-    input.play(110);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tuned-indicator-1')), findsOneWidget);
+    expect(controller.tunedStringIndices, {0});
+    expect(borderOf(0), AppColors.inTune);
+    for (var i = 0; i < 3; i++) {
+      input.play(110);
+      await tester.pump();
+    }
+    expect(controller.state, TunerState.inTune);
+    expect(borderOf(0), AppColors.inTune);
+    expect(borderOf(1), AppColors.inTune);
+    expect(controller.tunedStringIndices, {0, 1});
     expect(tester.takeException(), isNull);
 
-    // Changing tuning starts a fresh checklist.
+    // Drifting out of tune keeps the completed-string border.
+    input.play(110 * 1.02);
+    await tester.pump();
+    expect(controller.state, TunerState.outOfTune);
+    expect(borderOf(1), AppColors.inTune);
+    expect(borderOf(2), AppColors.surfaceBorder);
+
+    // Changing tuning starts a fresh checklist: no green anywhere. In Auto
+    // mode the live 110 Hz frame still highlights A2 as the detected string.
     controller.selectTuning('drop-d');
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('tuned-indicator-0')), findsNothing);
-    expect(find.byKey(const ValueKey('tuned-indicator-1')), findsNothing);
+    expect(borderOf(0), AppColors.surfaceBorder);
+    expect(borderOf(1), AppColors.textSecondary);
+    expect(borderOf(1), isNot(AppColors.inTune));
   });
 
   testWidgets('custom tuning deletion requires confirmation', (tester) async {

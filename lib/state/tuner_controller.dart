@@ -93,11 +93,18 @@ class TunerController extends ChangeNotifier {
     return detectedMidi;
   }
 
-  /// MIDI shown in big type (detected note wins, then target).
-  int? get displayMidi => detectedMidi ?? targetMidi;
+  /// MIDI shown in big type: the pinned target in manual mode, otherwise the
+  /// detected note (then the resolved target).
+  int? get displayMidi {
+    final tuning = activeTuning;
+    final pinned = pinnedStringIndex;
+    if (pinned != null && pinned >= 0 && pinned < tuning.stringCount) {
+      return tuning.stringMidis[pinned];
+    }
+    return detectedMidi ?? targetMidi;
+  }
 
   bool get isInTune => state == TunerState.inTune;
-  bool get isWrongString => state == TunerState.wrongString;
 
   // --- Persistence --------------------------------------------------------
 
@@ -245,26 +252,23 @@ class TunerController extends ChangeNotifier {
       MusicTheory.frequencyForMidi(midi, settings.a4Hz),
     );
 
-    // Closest string of the active tuning.
-    var bestIndex = 0;
-    var bestAbs = double.infinity;
-    for (var i = 0; i < tuning.stringCount; i++) {
-      final abs = centsToMidi(tuning.stringMidis[i]).abs();
-      if (abs < bestAbs) {
-        bestAbs = abs;
-        bestIndex = i;
+    final pinned = pinnedStringIndex;
+    final hasPinned =
+        pinned != null && pinned >= 0 && pinned < tuning.stringCount;
+
+    // Manual mode locks the target onto the pinned string, however far off
+    // the played pitch is. Only Auto follows the closest string.
+    var targetIndex = hasPinned ? pinned : 0;
+    if (!hasPinned) {
+      var bestAbs = double.infinity;
+      for (var i = 0; i < tuning.stringCount; i++) {
+        final abs = centsToMidi(tuning.stringMidis[i]).abs();
+        if (abs < bestAbs) {
+          bestAbs = abs;
+          targetIndex = i;
+        }
       }
     }
-
-    final pinned = pinnedStringIndex;
-    final pinnedIsFar =
-        pinned != null &&
-        pinned < tuning.stringCount &&
-        bestIndex != pinned &&
-        centsToMidi(tuning.stringMidis[pinned]).abs() > 50;
-
-    final targetIndex = pinnedIsFar ? bestIndex : (pinned ?? bestIndex);
-    if (targetIndex >= tuning.stringCount) return;
 
     final rawCents = centsToMidi(tuning.stringMidis[targetIndex]);
     // Deviations for different targets have different zero points.
@@ -273,16 +277,12 @@ class TunerController extends ChangeNotifier {
     resolvedStringIndex = targetIndex;
 
     final wasInTune = state == TunerState.inTune;
-    if (pinnedIsFar) {
-      state = TunerState.wrongString;
-    } else if (smoothed.abs() <= settings.toleranceCents) {
+    if (smoothed.abs() <= settings.toleranceCents) {
       state = TunerState.inTune;
     } else {
       state = TunerState.outOfTune;
     }
-    if (state == TunerState.inTune &&
-        pinned != null &&
-        targetIndex == pinned) {
+    if (state == TunerState.inTune && hasPinned) {
       _tunedStrings.add(pinned);
     }
     if (state == TunerState.inTune && !wasInTune) {

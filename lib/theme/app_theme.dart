@@ -45,18 +45,12 @@ abstract final class AppSpacing {
 }
 
 /// Functional tuning-state colours: solid green inside the in-tune window,
-/// solid amber within ±15 cents (and for the wrong-string warning), solid
-/// red beyond that.
+/// solid amber within ±15 cents, solid red beyond that.
 abstract final class AppTuningColors {
   static const closeBandCents = 15.0;
 
-  static Color forCents(
-    double? cents, {
-    required bool inTune,
-    required bool wrongString,
-  }) {
+  static Color forCents(double? cents, {required bool inTune}) {
     if (inTune) return AppColors.inTune;
-    if (wrongString) return AppColors.close;
     final abs = cents?.abs();
     if (abs != null && abs <= closeBandCents) return AppColors.close;
     return AppColors.outOfTune;
