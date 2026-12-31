@@ -5,8 +5,8 @@ import 'package:record/record.dart';
 
 import '../models/pitch_reading.dart';
 import 'dsp.dart';
+import 'pitch_noise_gate.dart';
 import 'pitch_source.dart';
-import 'yin_pitch_detector.dart';
 
 /// Recording settings for the microphone pitch engine.
 ///
@@ -48,8 +48,10 @@ RecordConfig buildPitchRecordConfig({required int sampleRate}) {
 /// (the only band a guitar fundamental lives in), band-limits it with a
 /// 700 Hz low-pass, keeps a sliding 1024-sample window (128 ms at 8 kHz —
 /// still ~3.9 periods of B0) and runs YIN every 256 samples of audio
-/// (32 ms, ~31 frames/s). No echo cancellation / noise suppression: those
-/// Android effects distort sustained tones.
+/// (32 ms, ~31 frames/s). Every window goes through [PitchNoiseGate], which
+/// rejects hum, babble, broadband noise and hum-locked subharmonic slips
+/// before frames reach the controller. No echo cancellation / noise
+/// suppression: those Android effects distort sustained tones.
 class AudioPitchSource implements PitchSource {
   static const defaultWindowSize = 1024;
   static const defaultHopSize = 256;
@@ -70,7 +72,7 @@ class AudioPitchSource implements PitchSource {
   final StreamController<PitchFrame> _controller =
       StreamController<PitchFrame>.broadcast();
 
-  late final YinPitchDetector _detector = YinPitchDetector(
+  late final PitchNoiseGate _gate = PitchNoiseGate(
     sampleRate: inputSampleRate ~/ decimationFactor,
   );
 
@@ -92,6 +94,7 @@ class AudioPitchSource implements PitchSource {
       throw const MicrophonePermissionDenied();
     }
     _windows.clear();
+    _gate.reset();
     final stream = await _recorder.startStream(
       buildPitchRecordConfig(sampleRate: inputSampleRate),
     );
@@ -110,16 +113,9 @@ class AudioPitchSource implements PitchSource {
   void _onChunk(Uint8List bytes) {
     if (!_running) return;
     for (final window in _windows.add(bytes)) {
-      final detection = _detector.detect(window);
+      final frame = _gate.process(window, timestamp: DateTime.now());
       if (!_controller.isClosed) {
-        _controller.add(
-          PitchFrame(
-            frequencyHz: detection?.frequencyHz,
-            confidence: detection?.confidence ?? 0,
-            level: rmsLevel(window),
-            timestamp: DateTime.now(),
-          ),
-        );
+        _controller.add(frame);
       }
     }
   }
@@ -131,6 +127,7 @@ class AudioPitchSource implements PitchSource {
     final subscription = _subscription;
     _subscription = null;
     _windows.clear();
+    _gate.reset();
     try {
       await subscription?.cancel();
     } finally {
@@ -141,6 +138,7 @@ class AudioPitchSource implements PitchSource {
   @override
   void dispose() {
     _running = false;
+    _gate.reset();
     unawaited(_subscription?.cancel());
     unawaited(_recorder.dispose());
     _controller.close();

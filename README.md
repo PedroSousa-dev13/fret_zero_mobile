@@ -8,7 +8,7 @@ nem sombras, tipos numéricos monoespaçados).
 ## Download (Android)
 
 APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
-(`FretZero-1.0.6.apk`, Android 7.0 ou mais recente; build de sideload assinada
+(`FretZero-1.0.7.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
 ## Funcionalidades
@@ -23,6 +23,11 @@ com o certificado de debug do Android).
   sistema quando o telemóvel o suporta
 - Limiar de silêncio baixo (RMS filtrado 0,0015) para plucks suaves e cordas
   agudas com fundamental fraco, mantendo a rejeição de ruído branco/rosa/marrom
+- Portão de ruído (`PitchNoiseGate`) no caminho do microfone: rejeita ruído
+  branco/rosa/marrom, zumbido da rede (50/60 Hz e harmónicos), vozes e
+  batidas antes de chegarem à agulha; durante uma nota mantém a última
+  leitura limpa (sem saltos para subharmónicos nem chimes repetidos) e as
+  cordas graves junto à rede (E1, F#1, A#1, B1) continuam legíveis
 - A captação continua durante a nota de referência e o chime: o áudio da
   aplicação não pede foco de áudio no Android e mantém a sessão `playAndRecord`
   no iOS
