@@ -85,7 +85,7 @@ class YinPitchDetector {
       }
     }
 
-    final int chosenTau;
+    var chosenTau = 0;
     if (dipped) {
       // Walk down to the local minimum of the first qualifying dip.
       while (tau < maxTau) {
@@ -111,6 +111,37 @@ class YinPitchDetector {
       }
       if (bestValue > 0.3) return null;
       chosenTau = bestTau;
+    }
+
+    // Subharmonic correction: noise can lift the normalized difference at
+    // the true period just above [threshold], so the first qualifying dip
+    // lands on a multiple of the period (an octave or twelfth below the
+    // played note) even though the true dip is still nearly as deep. Prefer
+    // the shortest submultiple whose dip is within a small margin of the
+    // chosen one. Only a few lags are inspected, and only for notes low
+    // enough to have submultiples inside the search range.
+    final chosenValue = cmndf[chosenTau];
+    if (chosenTau >= 2 * minTau) {
+      final limit = math.min(0.35, chosenValue + 0.15);
+      for (var k = chosenTau ~/ minTau; k >= 2; k--) {
+        final candidate = (chosenTau / k).round();
+        if (candidate < minTau) continue;
+        final radius = math.max(2, (candidate * 0.05).round());
+        final start = math.max(minTau, candidate - radius);
+        final end = math.min(chosenTau - 1, candidate + radius);
+        var bestTau = -1;
+        var bestValue = double.infinity;
+        for (var t = start; t <= end; t++) {
+          if (cmndf[t] < bestValue) {
+            bestValue = cmndf[t];
+            bestTau = t;
+          }
+        }
+        if (bestTau >= 0 && bestValue <= limit) {
+          chosenTau = bestTau;
+          break;
+        }
+      }
     }
 
     // Parabolic interpolation on the raw difference function: its dip is

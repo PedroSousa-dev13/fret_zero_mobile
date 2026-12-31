@@ -8,15 +8,17 @@ nem sombras, tipos numéricos monoespaçados).
 ## Download (Android)
 
 APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
-(`FretZero-1.0.4.apk`, Android 7.0 ou mais recente; build de sideload assinada
+(`FretZero-1.0.5.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
 ## Funcionalidades
 
 - Deteção pelo microfone (YIN, 28–400 Hz, janela de 128 ms atualizada a
-  cada 32 ms, filtro passa-baixo de 700 Hz e suavização adaptativa) com
-  testes sintéticos de B0 a E4 (≤ 3 cents, incluindo notas inarmónicas com
-  ruído) e verificação do processamento de blocos de áudio de vários tamanhos
+  cada 32 ms, filtro passa-baixo de 700 Hz, correção de subharmónicos e
+  estabilização consciente da confiança) com testes sintéticos de B0 a E4
+  (≤ 3 cents, incluindo notas inarmónicas com ruído), plucks em decaimento
+  sem oscilações nem saltos de oitava e verificação do processamento de
+  blocos de áudio de vários tamanhos
 - Limiar de silêncio baixo (RMS filtrado 0,0015) para plucks suaves e cordas
   agudas com fundamental fraco, mantendo a rejeição de ruído branco/rosa/marrom
 - A captação continua durante a nota de referência e o chime: o áudio da
@@ -34,6 +36,9 @@ com o certificado de debug do Android).
   Com uma corda fixada, essa corda é o alvo único: mesmo muito desafinada,
   a leitura, a escala e a indicação apertar/afrouxar centram-se sempre nela
   e nunca saltam para outra corda.
+- Leitura estável durante a cauda da nota: enquanto o sinal é utilizável a
+  corda e os cents mantêm-se firmes, e quando a corda se perde no ruído a
+  leitura termina de forma limpa, sem oscilar nem piscar
 - A escala mostra o desvio e a margem de tolerância.
 - Nota de referência sintetizada (tom dedilhado) para a corda fixada/detetada
 - Vibração e/ou som (chime) ao entrar na zona de afinação

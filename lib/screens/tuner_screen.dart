@@ -203,7 +203,7 @@ class _Readout extends StatelessWidget {
             settings.notation,
           );
     final frequency = live
-        ? controller.latestFrame?.frequencyHz
+        ? controller.readingFrequencyHz
         : midi == null
         ? null
         : MusicTheory.frequencyForMidi(midi, settings.a4Hz);

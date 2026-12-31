@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/preset_tunings.dart';
-import '../models/cents_smoother.dart';
 import '../models/music_theory.dart';
 import '../models/pitch_reading.dart';
+import '../models/reading_stabilizer.dart';
 import '../models/tuner_settings.dart';
 import '../models/tuning.dart';
 import '../services/mock_pitch_source.dart';
@@ -67,10 +67,15 @@ class TunerController extends ChangeNotifier {
   TunerState state = TunerState.noSignal;
   int? detectedMidi;
   int? resolvedStringIndex;
-  final CentsSmoother _centsSmoother = CentsSmoother();
+  final ReadingStabilizer _stabilizer = ReadingStabilizer();
+  double? _readingFrequencyHz;
 
-  double? get smoothedCents => _centsSmoother.value;
+  double? get smoothedCents => _stabilizer.value;
   double? get cents => smoothedCents;
+
+  /// Measured frequency of the frame that last fed the active reading, kept
+  /// steady while the stabilizer holds a reading through a short dropout.
+  double? get readingFrequencyHz => _readingFrequencyHz;
 
   final Set<int> _tunedStrings = <int>{};
 
@@ -230,7 +235,9 @@ class TunerController extends ChangeNotifier {
 
   // --- Frame processing ---------------------------------------------------
 
-  void handleFrame(PitchFrame frame) {
+  void handleFrame(PitchFrame frame) => _handleFrame(frame);
+
+  void _handleFrame(PitchFrame frame, {bool resume = false}) {
     latestFrame = frame;
 
     final freq = frame.frequencyHz;
@@ -239,12 +246,16 @@ class TunerController extends ChangeNotifier {
         freq <= 0 ||
         !frame.confidence.isFinite ||
         frame.confidence < settings.minConfidence) {
-      _resetReading();
+      final held = _stabilizer.miss();
+      if (held == null) {
+        _resetReading(resetStabilizer: false);
+      }
+      // Otherwise the previous reading stays on screen for a few frames
+      // while a fading tail dips in and out of the noise floor.
       notifyListeners();
       return;
     }
 
-    detectedMidi = MusicTheory.nearestMidi(freq, settings.a4Hz);
     final tuning = activeTuning;
 
     double centsToMidi(int midi) => MusicTheory.centsBetween(
@@ -271,11 +282,34 @@ class TunerController extends ChangeNotifier {
     }
 
     final rawCents = centsToMidi(tuning.stringMidis[targetIndex]);
-    // Deviations for different targets have different zero points.
-    if (resolvedStringIndex != targetIndex) _centsSmoother.reset();
-    final smoothed = _centsSmoother.add(rawCents);
-    resolvedStringIndex = targetIndex;
+    final reading = resume
+        ? _stabilizer.seed(
+            targetIndex: targetIndex,
+            cents: rawCents,
+            confidence: frame.confidence,
+          )
+        : _stabilizer.add(
+            candidateIndex: targetIndex,
+            rawCents: rawCents,
+            confidence: frame.confidence,
+          );
+    if (reading == null) {
+      // Weak frames still waiting for confirmation, or a lock dropped after
+      // persistent octave-sized jumps: show silence until the signal earns a
+      // stable reading again. Pending acquisition state stays in the
+      // stabilizer.
+      _resetReading(resetStabilizer: false);
+      notifyListeners();
+      return;
+    }
 
+    if (reading.frameApplied) {
+      detectedMidi = MusicTheory.nearestMidi(freq, settings.a4Hz);
+      _readingFrequencyHz = freq;
+    }
+    resolvedStringIndex = reading.targetIndex;
+
+    final smoothed = reading.cents;
     final wasInTune = state == TunerState.inTune;
     if (smoothed.abs() <= settings.toleranceCents) {
       state = TunerState.inTune;
@@ -294,19 +328,21 @@ class TunerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _resetReading() {
+  void _resetReading({bool resetStabilizer = true}) {
     state = TunerState.noSignal;
     detectedMidi = null;
     resolvedStringIndex = null;
-    _centsSmoother.reset();
+    _readingFrequencyHz = null;
+    if (resetStabilizer) _stabilizer.reset();
   }
 
   void _reevaluate() {
-    _centsSmoother.reset();
+    _stabilizer.reset();
     final frame = latestFrame;
     if (frame != null && isListening) {
-      handleFrame(frame);
+      _handleFrame(frame, resume: true);
     } else {
+      _resetReading();
       notifyListeners();
     }
   }

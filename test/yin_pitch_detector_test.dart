@@ -7,6 +7,8 @@ import 'package:afinador/services/dsp.dart';
 import 'package:afinador/services/yin_pitch_detector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/decaying_pluck.dart';
+
 /// Synthetic string tone: fundamental + decaying harmonics, amplitude 0.4.
 Float32List _tone(
   double frequencyHz, {
@@ -278,6 +280,83 @@ void main() {
           ).abs();
           expect(error, lessThan(5), reason: 'MIDI $midi window $i');
         }
+      }
+    });
+
+    test('decaying noisy plucks keep their fundamental while usable', () {
+      // (midi, detune cents, noise seed): fixed cases spanning the low B0 to
+      // high E4 range, including flat/on-pitch/sharp tails. Before the
+      // subharmonic correction these tails produced 10–30 octave/twelfth
+      // errors above 1000 c each once the filtered level fell near 0.004–0.005.
+      const cases = <(int, double, int)>[
+        (23, 12, 3),
+        (40, 0, 2),
+        (45, 0, 2),
+        (50, -12, 1),
+        (55, 0, 2),
+        (59, -12, 1),
+        (64, 0, 2),
+      ];
+      for (final (midi, offsetCents, seed) in cases) {
+        final target = _freqFromCents(midi, offsetCents);
+        final bytes = _pcm16(
+          decayingPluck48(
+            frequencyHz: target,
+            seconds: 7,
+            onsetRms: 0.09,
+            decaySeconds: 1.8,
+            noise: 0.02,
+            seed: seed,
+          ),
+        );
+        final windows = pipeline().add(bytes).toList();
+        var preciseWindows = 0;
+        for (var i = 0; i < windows.length; i++) {
+          final level = rmsLevel(windows[i]);
+          final detection = detector.detect(windows[i]);
+          if (level < 0.004) continue;
+          expect(
+            detection,
+            isNotNull,
+            reason: 'MIDI $midi seed $seed window $i level $level',
+          );
+          expect(
+            detection!.confidence,
+            greaterThan(0.6),
+            reason: 'MIDI $midi seed $seed window $i',
+          );
+          final error = MusicTheory.centsBetween(
+            detection.frequencyHz,
+            target,
+          ).abs();
+          // Octave and twelfth errors land beyond 1100 c.
+          expect(
+            error,
+            lessThan(200),
+            reason: 'MIDI $midi seed $seed window $i level $level',
+          );
+          if (level >= 0.005) {
+            expect(
+              error,
+              lessThan(60),
+              reason: 'MIDI $midi seed $seed window $i level $level',
+            );
+            preciseWindows++;
+          }
+        }
+        expect(
+          preciseWindows,
+          greaterThan(100),
+          reason: 'MIDI $midi seed $seed exercised enough usable tail',
+        );
+        // Once the string has faded into the noise the detector stops
+        // reporting a usable pitch instead of guessing at the noise.
+        final last = detector.detect(windows.last);
+        expect(
+          last == null || last.confidence < 0.6,
+          isTrue,
+          reason: 'MIDI $midi seed $seed final window',
+        );
       }
     });
 
