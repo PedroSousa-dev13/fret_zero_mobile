@@ -154,8 +154,9 @@ filter + windows + detect, best of 3:
     within 0.15 c; a large same-string jump reaches in-tune on the first
     frame and below 1 c within six frames.
 - Limitations: all numbers are synthetic and desktop-host timings. Real
-  guitar / real phone microphone calibration is still pending; the
-  Android APK v1.0.1 does not include this pipeline yet.
+  guitar / real phone microphone calibration is still pending. The
+  v1.0.1 APK predates this pipeline; v1.0.2 ships it
+  (`docs/FretZero-release-1.0.2.md`).
 
 ### Decisions
 
