@@ -5,6 +5,12 @@ offline e sem contas. Interface em português (pt-PT), visual técnico e
 minimalista de equipamento de estúdio/rack (escuro, plano, sem gradientes
 nem sombras, tipos numéricos monoespaçados).
 
+## Download (Android)
+
+APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
+(`FretZero-1.0.1.apk`, Android 7.0 ou mais recente; build de sideload assinada
+com o certificado de debug do Android).
+
 ## Funcionalidades
 
 - Deteção pelo microfone (YIN, 28–400 Hz) com testes sintéticos de B0 a E4
