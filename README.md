@@ -13,8 +13,10 @@ com o certificado de debug do Android).
 
 ## Funcionalidades
 
-- Deteção pelo microfone (YIN, 28–400 Hz) com testes sintéticos de B0 a E4
-  e verificação do processamento de blocos de áudio de vários tamanhos
+- Deteção pelo microfone (YIN, 28–400 Hz, janela de 128 ms atualizada a
+  cada 32 ms, filtro passa-baixo de 700 Hz e suavização adaptativa) com
+  testes sintéticos de B0 a E4 (≤ 3 cents, incluindo notas inarmónicas com
+  ruído) e verificação do processamento de blocos de áudio de vários tamanhos
 - Afinações predefinidas: guitarra 6 (Standard E, Drop D, Eb, D Standard,
   Drop C, DADGAD, Open G), 7 (Standard B, Drop A), 8 (Standard F#, Drop E),
   9 (Standard C#) cordas; baixo 4 e 5 cordas; afinações personalizadas
@@ -38,6 +40,7 @@ com o certificado de debug do Android).
 flutter pub get
 flutter analyze                  # tem de ficar limpo
 flutter test                     # testes de áudio, estado, persistência e interface
+dart run tool/pitch_benchmark.dart  # comparativo antes/depois do motor de afinação
 flutter run -d windows           # pré-visualização no PC
 flutter build windows --debug    # build\windows\x64\runner\Debug\afinador.exe
 flutter build apk --release      # build\app\outputs\flutter-apk\app-release.apk (debug-signed)

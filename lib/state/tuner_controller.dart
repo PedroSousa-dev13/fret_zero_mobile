@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/preset_tunings.dart';
+import '../models/cents_smoother.dart';
 import '../models/music_theory.dart';
 import '../models/pitch_reading.dart';
 import '../models/tuner_settings.dart';
@@ -66,8 +67,9 @@ class TunerController extends ChangeNotifier {
   TunerState state = TunerState.noSignal;
   int? detectedMidi;
   int? resolvedStringIndex;
-  double? smoothedCents;
+  final CentsSmoother _centsSmoother = CentsSmoother();
 
+  double? get smoothedCents => _centsSmoother.value;
   double? get cents => smoothedCents;
 
   /// MIDI the gauge is currently centred on.
@@ -259,16 +261,14 @@ class TunerController extends ChangeNotifier {
 
     final rawCents = centsToMidi(tuning.stringMidis[targetIndex]);
     // Deviations for different targets have different zero points.
-    final previous = resolvedStringIndex == targetIndex ? smoothedCents : null;
-    smoothedCents = previous == null
-        ? rawCents
-        : previous + (rawCents - previous) * 0.45;
+    if (resolvedStringIndex != targetIndex) _centsSmoother.reset();
+    final smoothed = _centsSmoother.add(rawCents);
     resolvedStringIndex = targetIndex;
 
     final wasInTune = state == TunerState.inTune;
     if (pinnedIsFar) {
       state = TunerState.wrongString;
-    } else if (smoothedCents!.abs() <= settings.toleranceCents) {
+    } else if (smoothed.abs() <= settings.toleranceCents) {
       state = TunerState.inTune;
     } else {
       state = TunerState.outOfTune;
@@ -286,11 +286,11 @@ class TunerController extends ChangeNotifier {
     state = TunerState.noSignal;
     detectedMidi = null;
     resolvedStringIndex = null;
-    smoothedCents = null;
+    _centsSmoother.reset();
   }
 
   void _reevaluate() {
-    smoothedCents = null;
+    _centsSmoother.reset();
     final frame = latestFrame;
     if (frame != null && isListening) {
       handleFrame(frame);

@@ -11,16 +11,20 @@ import 'yin_pitch_detector.dart';
 /// Real microphone pitch engine.
 ///
 /// Captures mono PCM16 with the `record` plugin, decimates 48 kHz → 8 kHz
-/// (the only band a guitar fundamental lives in), keeps a sliding 2048-
-/// sample window (~256 ms at 8 kHz — several periods even of C#1) and runs
-/// YIN roughly every 128 ms of audio. No echo cancellation / noise
-/// suppression: those Android effects distort sustained tones.
+/// (the only band a guitar fundamental lives in), band-limits it with a
+/// 700 Hz low-pass, keeps a sliding 1024-sample window (128 ms at 8 kHz —
+/// still ~3.9 periods of B0) and runs YIN every 256 samples of audio
+/// (32 ms, ~31 frames/s). No echo cancellation / noise suppression: those
+/// Android effects distort sustained tones.
 class AudioPitchSource implements PitchSource {
+  static const defaultWindowSize = 1024;
+  static const defaultHopSize = 256;
+
   AudioPitchSource({
     this.inputSampleRate = 48000,
     this.decimationFactor = 6,
-    this.windowSize = 2048,
-    this.hopSize = 1024,
+    this.windowSize = defaultWindowSize,
+    this.hopSize = defaultHopSize,
   });
 
   final int inputSampleRate;

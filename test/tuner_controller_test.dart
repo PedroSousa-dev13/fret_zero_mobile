@@ -191,6 +191,28 @@ void main() {
     expect(controller.cents, closeTo(-20, 0.5));
   });
 
+  test('small steady jitter is damped to a fraction of a cent', () {
+    controller.handleFrame(_frameForMidi(50, 3.0));
+    for (var i = 0; i < 12; i++) {
+      controller.handleFrame(_frameForMidi(50, i.isEven ? 3.8 : 2.2));
+    }
+    // Gaps stay under 1.5 c, so the steady alpha (0.2) turns ±0.8 c frame
+    // noise into a ±0.09 c needle movement.
+    expect(controller.cents, closeTo(3.0, 0.15));
+  });
+
+  test('a large same-string jump is tracked within two frames', () {
+    controller.handleFrame(_frameForMidi(50, -25));
+    controller.handleFrame(_frameForMidi(50, 0));
+    expect(controller.cents, closeTo(-3.75, 0.01));
+    expect(controller.state, TunerState.inTune);
+    for (var i = 0; i < 5; i++) {
+      controller.handleFrame(_frameForMidi(50, 0));
+    }
+    // A fixed EMA 0.45 would still read -13.75 c after the jump frame.
+    expect(controller.cents!.abs(), lessThan(1));
+  });
+
   test('playing another string while pinned reports wrongString', () {
     controller.selectString(2); // pin D3
     controller.handleFrame(_frameForMidi(55, 0)); // G3 instead

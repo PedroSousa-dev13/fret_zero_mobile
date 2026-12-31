@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:afinador/models/music_theory.dart';
+import 'package:afinador/services/audio_pitch_source.dart';
 import 'package:afinador/services/dsp.dart';
 import 'package:afinador/services/yin_pitch_detector.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,53 @@ Float32List _tone(
 double _freqFromCents(int midi, double cents) {
   return MusicTheory.frequencyForMidi(midi, 440) *
       math.pow(2, cents / 1200).toDouble();
+}
+
+/// 48 kHz plucked-string model: stretched harmonics (mild inharmonicity)
+/// normalized to ~0.25 RMS, plus uniform white noise.
+Float32List _pluckedString48(
+  double frequencyHz, {
+  required int length,
+  int harmonics = 14,
+  double inharmonicity = 5e-5,
+  double noise = 0.03,
+  int seed = 1,
+  double fundamentalGain = 0.6,
+}) {
+  final raw = Float32List(length);
+  var sumSquares = 0.0;
+  for (var i = 0; i < length; i++) {
+    final t = i / 48000;
+    var value = 0.0;
+    for (var h = 1; h <= harmonics; h++) {
+      final partial = frequencyHz * h * math.sqrt(1 + inharmonicity * h * h);
+      if (partial >= 24000) continue;
+      final amplitude =
+          (h == 1 ? fundamentalGain : 1.0) / math.pow(h, 1.1).toDouble();
+      value += amplitude * math.sin(2 * math.pi * partial * t + h * 0.7);
+    }
+    raw[i] = value;
+    sumSquares += value * value;
+  }
+  final scale = sumSquares == 0 ? 0.0 : 0.25 / math.sqrt(sumSquares / length);
+  final random = math.Random(seed);
+  final out = Float32List(length);
+  for (var i = 0; i < length; i++) {
+    out[i] = raw[i] * scale + (random.nextDouble() * 2 - 1) * noise;
+  }
+  return out;
+}
+
+Uint8List _pcm16(Float32List samples) {
+  final data = ByteData(samples.length * 2);
+  for (var i = 0; i < samples.length; i++) {
+    data.setInt16(
+      i * 2,
+      (samples[i].clamp(-1.0, 1.0) * 32767).round(),
+      Endian.little,
+    );
+  }
+  return data.buffer.asUint8List();
 }
 
 void main() {
@@ -63,6 +111,147 @@ void main() {
         expect(measured, closeTo(cents, 3), reason: 'cents=$cents');
       }
     });
+
+    test('every semitone MIDI 23–64 stays within 3 cents at ±40 c', () {
+      for (var midi = 23; midi <= 64; midi++) {
+        for (final cents in const [-40.0, -20.0, 0.0, 20.0, 40.0]) {
+          final target = _freqFromCents(midi, cents);
+          final detection = detector.detect(_tone(target));
+          expect(detection, isNotNull, reason: 'MIDI $midi at $cents c');
+          final error = MusicTheory.centsBetween(
+            detection!.frequencyHz,
+            target,
+          );
+          expect(error.abs(), lessThan(3), reason: 'MIDI $midi at $cents c');
+          expect(detection.confidence, greaterThan(0.85));
+        }
+      }
+    });
+  });
+
+  group('48 kHz microphone pipeline', () {
+    PcmPitchWindows pipeline() =>
+        PcmPitchWindows(factor: 6, windowSize: 1024, hopSize: 256);
+
+    test('inharmonic noisy plucks MIDI 23–64 stay within 3 cents', () {
+      for (var midi = 23; midi <= 64; midi++) {
+        final target = MusicTheory.frequencyForMidi(midi, 440);
+        final bytes = _pcm16(
+          _pluckedString48(target, length: 24000, seed: midi * 3 + 1),
+        );
+        final detection = detector.detect(pipeline().add(bytes).last);
+        expect(detection, isNotNull, reason: 'MIDI $midi');
+        expect(detection!.confidence, greaterThan(0.6), reason: 'MIDI $midi');
+        final error = MusicTheory.centsBetween(
+          detection.frequencyHz,
+          target,
+        ).abs();
+        expect(error, lessThan(3), reason: 'MIDI $midi');
+      }
+    });
+
+    test('clean harmonics stay within half a cent across MIDI 23–64', () {
+      for (var midi = 23; midi <= 64; midi++) {
+        final target = MusicTheory.frequencyForMidi(midi, 440);
+        final bytes = _pcm16(
+          _pluckedString48(
+            target,
+            length: 16000,
+            inharmonicity: 0,
+            noise: 0,
+            seed: midi,
+          ),
+        );
+        final detection = detector.detect(pipeline().add(bytes).last)!;
+        final error = MusicTheory.centsBetween(
+          detection.frequencyHz,
+          target,
+        ).abs();
+        expect(error, lessThan(0.5), reason: 'MIDI $midi');
+      }
+    });
+
+    test('windows arrive every 32 ms after the first 128 ms window', () {
+      expect(AudioPitchSource.defaultWindowSize, 1024);
+      expect(AudioPitchSource.defaultHopSize, 256);
+      final bytes = _pcm16(
+        Float32List.fromList([
+          for (var i = 0; i < 24000; i++)
+            0.4 * math.sin(2 * math.pi * 110 * i / 48000),
+        ]),
+      );
+      final stream = PcmPitchWindows(
+        factor: 6,
+        windowSize: AudioPitchSource.defaultWindowSize,
+        hopSize: AudioPitchSource.defaultHopSize,
+      );
+      final windows = <Float32List>[];
+      final counts = <int>[];
+      for (var start = 0; start < bytes.length; start += 1920) {
+        windows.addAll(
+          stream.add(
+            Uint8List.sublistView(
+              bytes,
+              start,
+              math.min(start + 1920, bytes.length),
+            ),
+          ),
+        );
+        counts.add(windows.length);
+      }
+      // 25 recorder packets of 20 ms = 500 ms of audio = 4000 samples at 8 kHz.
+      for (var k = 1; k <= counts.length; k++) {
+        final decimated = k * 160;
+        final expected = decimated < 1024 ? 0 : (decimated - 1024) ~/ 256 + 1;
+        expect(counts[k - 1], expected, reason: 'after ${k * 20} ms');
+      }
+      expect(windows, hasLength(12));
+      for (var i = 0; i < windows.length; i++) {
+        final pitch = detector.detect(windows[i]);
+        expect(pitch, isNotNull, reason: 'window $i');
+        expect(
+          MusicTheory.centsBetween(pitch!.frequencyHz, 110).abs(),
+          lessThan(3),
+        );
+      }
+    });
+
+    test('a steady noisy E2 settles with sub-cent jitter', () {
+      final target =
+          MusicTheory.frequencyForMidi(40, 440) *
+          math.pow(2, 3 / 1200).toDouble();
+      final bytes = _pcm16(
+        _pluckedString48(
+          target,
+          length: 48000 * 2,
+          inharmonicity: 0,
+          noise: 0.05,
+          seed: 40 * 5 + 3,
+        ),
+      );
+      final errors = <double>[];
+      var index = 0;
+      for (final window in pipeline().add(bytes)) {
+        if (index >= 30) {
+          final detection = detector.detect(window);
+          expect(detection, isNotNull, reason: 'window $index');
+          errors.add(
+            MusicTheory.centsBetween(detection!.frequencyHz, target),
+          );
+        }
+        index++;
+      }
+      expect(errors.length, greaterThan(20));
+      final mean = errors.reduce((a, b) => a + b) / errors.length;
+      final deviation = math.sqrt(
+        errors
+                .map((e) => (e - mean) * (e - mean))
+                .reduce((a, b) => a + b) /
+            errors.length,
+      );
+      expect(mean.abs(), lessThan(0.3), reason: 'mean $mean');
+      expect(deviation, lessThan(0.25), reason: 'std $deviation');
+    });
   });
 
   group('rejection', () {
@@ -89,7 +278,9 @@ void main() {
         data.setInt16(i * 2, (samples[i] * 32767).round(), Endian.little);
       }
       final bytes = data.buffer.asUint8List();
-      final expected = downsampleAverage(pcm16BytesToFloat(bytes), 6);
+      final expected = PitchLowPass().process(
+        downsampleAverage(pcm16BytesToFloat(bytes), 6),
+      );
       for (final size in [960, 1024, 2048, 2051, bytes.length]) {
         final stream = PcmPitchWindows(
           factor: 6,
@@ -106,9 +297,11 @@ void main() {
         for (var i = 0; i < windows.length; i++) {
           expect(windows[i], expected.sublist(i * 1024, i * 1024 + 2048));
           final pitch = detector.detect(windows[i])!;
+          // The first window still carries the causal filter's short
+          // warm-up; later windows are well under a tenth of a cent.
           expect(
             MusicTheory.centsBetween(pitch.frequencyHz, 110).abs(),
-            lessThan(1),
+            lessThan(3),
           );
         }
       }
@@ -137,6 +330,37 @@ void main() {
       final input = Float32List.fromList([1, 3, 5, 7, 9, 11]);
       final out = downsampleAverage(input, 3);
       expect(out, [3.0, 9.0]);
+    });
+
+    test('PitchLowPass passes fundamentals and rejects highs', () {
+      Float32List sine(double hz) => Float32List.fromList([
+        for (var i = 0; i < 8000; i++)
+          0.5 * math.sin(2 * math.pi * hz * i / 8000),
+      ]);
+      double tailRms(Float32List x) =>
+          rmsLevel(Float32List.sublistView(x, 1000));
+      final lowInput = sine(110);
+      final lowOutput = PitchLowPass().process(lowInput);
+      final highInput = sine(2000);
+      final highOutput = PitchLowPass().process(highInput);
+      expect(tailRms(lowOutput) / tailRms(lowInput), greaterThan(0.95));
+      expect(tailRms(highOutput) / tailRms(highInput), lessThan(0.01));
+    });
+
+    test('PitchLowPass keeps filter state across chunks and resets', () {
+      final input = Float32List.fromList([
+        for (var i = 0; i < 4000; i++)
+          0.5 * math.sin(2 * math.pi * 110 * i / 8000),
+      ]);
+      final whole = PitchLowPass().process(input);
+      final streamed = PitchLowPass();
+      final first = streamed.process(Float32List.sublistView(input, 0, 1234));
+      final second = streamed.process(Float32List.sublistView(input, 1234));
+      expect(first, whole.sublist(0, 1234));
+      expect(second, whole.sublist(1234));
+      streamed.reset();
+      final head = Float32List.sublistView(input, 0, 500);
+      expect(streamed.process(head), PitchLowPass().process(head));
     });
 
     test('rmsLevel of silence is zero', () {

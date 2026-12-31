@@ -14,11 +14,13 @@ class PitchDetection {
 
 /// YIN fundamental-frequency estimator (de Cheveigné & Kawahara, 2002).
 ///
-/// Pure Dart, intended for the downsampled (~8 kHz) stream: the octave
-/// search (28–400 Hz) covers every preset string from B0 (~30.9 Hz)
-/// to E4 (~329.6 Hz) with room for sharp detunes. Parabolic interpolation
-/// of the cumulative mean normalized difference function gives sub-sample
-/// period accuracy (well under a cent on steady tones).
+/// Pure Dart, intended for the downsampled (~8 kHz) band-limited stream: the
+/// lag search (28–400 Hz) covers every preset string from B0 (~30.9 Hz)
+/// to E4 (~329.6 Hz) with room for sharp detunes. The difference function is
+/// evaluated lazily and the scan stops at the first qualifying dip, so high
+/// notes only pay for the lags they need. Parabolic interpolation is applied
+/// to the raw difference function, whose extremum is far less biased than
+/// the normalized curve, giving sub-sample period accuracy.
 class YinPitchDetector {
   static const defaultMinHz = 28.0;
   static const defaultMaxHz = 400.0;
@@ -57,41 +59,40 @@ class YinPitchDetector {
     final window = samples.length - maxTau;
     if (window <= 0 || maxTau <= minTau) return null;
 
-    // Difference function d(tau) = Σ (x[j] − x[j+tau])².
+    // Difference function d(tau) = Σ (x[j] − x[j+tau])² and the cumulative
+    // mean normalized difference d′(tau), evaluated lazily in one pass. The
+    // scan can stop as soon as the first dip below [threshold] has been
+    // descended to its local minimum; lags beyond it are never computed.
     final difference = Float64List(maxTau + 1);
-    for (var tau = 1; tau <= maxTau; tau++) {
-      var sum = 0.0;
-      for (var j = 0; j < window; j++) {
-        final diff = samples[j] - samples[j + tau];
-        sum += diff * diff;
-      }
-      difference[tau] = sum;
-    }
-
-    // Cumulative mean normalized difference function d′(tau).
     final cmndf = Float64List(maxTau + 1);
     cmndf[0] = 1;
     var runningSum = 0.0;
-    for (var tau = 1; tau <= maxTau; tau++) {
-      runningSum += difference[tau];
-      cmndf[tau] = runningSum == 0 ? 1 : difference[tau] * tau / runningSum;
-    }
-
-    // Absolute threshold: first tau below threshold, then local minimum.
-    var tau = minTau;
-    var found = false;
-    while (tau <= maxTau) {
-      if (cmndf[tau] < threshold) {
-        found = true;
+    var tau = 1;
+    var dipped = false;
+    for (; tau <= maxTau; tau++) {
+      final sum = _differenceAt(samples, window, tau);
+      difference[tau] = sum;
+      runningSum += sum;
+      final value = runningSum == 0 ? 1.0 : sum * tau / runningSum;
+      cmndf[tau] = value;
+      if (tau >= minTau && value < threshold) {
+        dipped = true;
         break;
       }
-      tau++;
     }
 
     final int chosenTau;
-    if (found) {
-      while (tau + 1 <= maxTau && cmndf[tau + 1] < cmndf[tau]) {
-        tau++;
+    if (dipped) {
+      // Walk down to the local minimum of the first qualifying dip.
+      while (tau < maxTau) {
+        final next = tau + 1;
+        final sum = _differenceAt(samples, window, next);
+        difference[next] = sum;
+        runningSum += sum;
+        final value = runningSum == 0 ? 1.0 : sum * next / runningSum;
+        cmndf[next] = value;
+        if (value >= cmndf[tau]) break;
+        tau = next;
       }
       chosenTau = tau;
     } else {
@@ -108,12 +109,14 @@ class YinPitchDetector {
       chosenTau = bestTau;
     }
 
-    // Parabolic interpolation around the chosen period.
+    // Parabolic interpolation on the raw difference function: its dip is
+    // symmetric around a true period, unlike the normalized curve, so the
+    // sub-sample estimate is markedly less biased.
     var shift = 0.0;
     if (chosenTau > 0 && chosenTau < maxTau) {
-      final s0 = cmndf[chosenTau - 1];
-      final s1 = cmndf[chosenTau];
-      final s2 = cmndf[chosenTau + 1];
+      final s0 = difference[chosenTau - 1];
+      final s1 = difference[chosenTau];
+      final s2 = difference[chosenTau + 1];
       final denominator = s0 - 2 * s1 + s2;
       if (denominator != 0) {
         shift = 0.5 * (s0 - s2) / denominator;
@@ -128,5 +131,14 @@ class YinPitchDetector {
       frequencyHz: sampleRate / estimatedTau,
       confidence: confidence,
     );
+  }
+
+  static double _differenceAt(Float32List samples, int window, int tau) {
+    var sum = 0.0;
+    for (var j = 0; j < window; j++) {
+      final diff = samples[j] - samples[j + tau];
+      sum += diff * diff;
+    }
+    return sum;
   }
 }
