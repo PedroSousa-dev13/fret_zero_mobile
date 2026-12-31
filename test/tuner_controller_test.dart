@@ -29,13 +29,17 @@ class _FakeFeedback implements TunerFeedback {
   }
 }
 
-PitchFrame _frameForMidi(int midi, double centsOffset) {
+PitchFrame _frameForMidi(
+  int midi,
+  double centsOffset, {
+  double confidence = 0.95,
+}) {
   final freq =
       MusicTheory.frequencyForMidi(midi, 440) *
       math.pow(2, centsOffset / 1200).toDouble();
   return PitchFrame(
     frequencyHz: freq,
-    confidence: 0.95,
+    confidence: confidence,
     level: 0.6,
     timestamp: DateTime(2026),
   );
@@ -292,21 +296,112 @@ void main() {
     c.handleFrame(_frameForMidi(50, 1));
     expect(feedback.inTuneCalls, 1);
 
-    // Leave the window (sharp), then come back (smoothed over frames).
+    // Leave the window (sharp) and let the note stop: a fresh in-tune pluck
+    // chimes again, honouring the updated feedback settings.
     for (var i = 0; i < 3; i++) {
       c.handleFrame(_frameForMidi(50, 30));
     }
     expect(c.state, TunerState.outOfTune);
+    c.handleFrame(
+      PitchFrame(
+        frequencyHz: null,
+        confidence: 0,
+        level: 0,
+        timestamp: DateTime(2026),
+      ),
+    );
     c.updateSettings(
       c.settings.copyWith(hapticsEnabled: false, feedbackSoundEnabled: true),
     );
-    for (var i = 0; i < 5; i++) {
-      c.handleFrame(_frameForMidi(50, 0));
-    }
+    c.handleFrame(_frameForMidi(50, 0));
     expect(c.state, TunerState.inTune);
     expect(feedback.inTuneCalls, 2);
     expect(feedback.lastHaptics, isFalse);
     expect(feedback.lastSound, isTrue);
+  });
+
+  test('in-tune state holds at the window edge and chimes only once', () {
+    final feedback = _FakeFeedback();
+    final c = TunerController(feedback: feedback);
+    addTearDown(c.dispose);
+
+    c.handleFrame(_frameForMidi(50, 0));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // Damped frames (+10 c at 0.92) walk the needle past the 5 c window
+    // without jumping: inside the 8 c release margin it stays in tune.
+    var guard = 0;
+    while (c.cents! <= 5.5 && guard++ < 20) {
+      c.handleFrame(_frameForMidi(50, 10, confidence: 0.92));
+    }
+    expect(guard, lessThan(20));
+    expect(c.cents!, inInclusiveRange(5.5, 8.0));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // Past 8 c the state releases; the chime stays disarmed for this note.
+    guard = 0;
+    while (c.cents! <= 8.0 && guard++ < 20) {
+      c.handleFrame(_frameForMidi(50, 10, confidence: 0.92));
+    }
+    expect(guard, lessThan(20));
+    expect(c.state, TunerState.outOfTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // Coming back inside the window re-enters in tune silently.
+    guard = 0;
+    while (c.cents! > 4.5 && guard++ < 40) {
+      c.handleFrame(_frameForMidi(50, 0, confidence: 0.92));
+    }
+    expect(guard, lessThan(40));
+    expect(c.cents!, inInclusiveRange(3.8, 5.0));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // Even a deep excursion on the same reading does not re-chime: the note
+    // must stop (or change string) before feedback fires again.
+    for (var i = 0; i < 3; i++) {
+      c.handleFrame(_frameForMidi(50, 30));
+    }
+    expect(c.state, TunerState.outOfTune);
+    c.handleFrame(_frameForMidi(50, 0));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // Silence resets the latch so a fresh in-tune note chimes again.
+    c.handleFrame(
+      PitchFrame(
+        frequencyHz: null,
+        confidence: 0,
+        level: 0,
+        timestamp: DateTime(2026),
+      ),
+    );
+    expect(c.state, TunerState.noSignal);
+    c.handleFrame(_frameForMidi(50, 0));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 2);
+  });
+
+  test('switching to another string in tune chimes for the new string', () {
+    final feedback = _FakeFeedback();
+    final c = TunerController(feedback: feedback);
+    addTearDown(c.dispose);
+
+    c.handleFrame(_frameForMidi(40, 0)); // E2 in tune
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 1);
+
+    // A weak note 3 c sharp of A2 needs three frames to switch target; once
+    // resolved it is in tune and chimes for the new string.
+    for (var i = 0; i < 3; i++) {
+      c.handleFrame(_frameForMidi(45, 3, confidence: 0.86));
+    }
+    expect(c.resolvedStringIndex, 1);
+    expect(c.cents, closeTo(3, 0.01));
+    expect(c.state, TunerState.inTune);
+    expect(feedback.inTuneCalls, 2);
   });
 
   test('feedback is disposed with the controller', () {

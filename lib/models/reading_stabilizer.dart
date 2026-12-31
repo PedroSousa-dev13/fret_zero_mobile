@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'cents_smoother.dart';
 
 /// Outcome of feeding one frame to [ReadingStabilizer].
@@ -17,68 +15,77 @@ class StabilizedReading {
   final double cents;
 
   /// True when this frame's pitch fed [targetIndex]; false when the previous
-  /// reading is only being held through an unconfirmed string change.
+  /// reading is only being held through an unconfirmed change, an unconfirmed
+  /// octave-sized gap or a short dropout.
   final bool frameApplied;
 }
 
 /// Temporal stabilizer between the pitch detector and the tuner gauge.
 ///
-/// Keeps a decaying note steady while its signal sinks into the noise floor,
-/// without slowing down fresh plucks heard clearly:
+/// It keeps a decaying note steady while its signal sinks into the noise
+/// floor, without slowing down fresh plucks heard clearly:
 ///
+/// * Full-quality frames (`confidence >= fullQualityConfidence`) keep the
+///   exact [CentsSmoother] response: clean plucks, the demo source and tests
+///   all land here, and a large gap opens the filter in a single frame.
 /// * Trusted frames (`confidence >= instantConfidence`) acquire immediately
-///   and switch target immediately. Only full-quality frames
-///   (`confidence >= fullQualityConfidence`) open the filter fully in one
-///   frame like [CentsSmoother]: clean plucks, the demo source and tests all
-///   land here. Merely trusted frames (0.90–0.95, typical of the late tail of
-///   a low string) still confirm larger gaps over two frames and are damped
-///   by quality, which keeps tail jitter out of the needle.
-/// * Weak frames (`confidence < instantConfidence`) are damped by
-///   confidence, need two agreeing frames before the filter opens on a move
-///   larger than [jumpStartCents], never follow an octave-sized gap on their
-///   own, and need [weakAcquireFrames] consistent frames at
-///   [acquireConfidence] or better to acquire (or re-acquire) or
-///   [weakSwitchFrames] consistent frames to change target string in Auto
-///   mode.
-/// * A run of weak frames that keeps jumping by more than [hugeGapCents]
-///   drops the lock instead of chasing the noise.
-/// * A short dropout right after a weak reading holds the last reading for
-///   [holdFrames] frames, so the end of a decay stops once instead of
-///   flickering between reading and silence. A dropout after a trusted
-///   reading clears immediately.
+///   and switch target string immediately. Between [instantConfidence] and
+///   [fullQualityConfidence] the needle moves through the damped path below.
+/// * Damped frames (`confidence < fullQualityConfidence`, same target) never
+///   open the filter above [CentsSmoother.steadyAlpha]. The step is
+///   `alpha * gap`, where `alpha` runs from [dampedAlphaFloor] to 1 times
+///   [CentsSmoother.steadyAlpha] as confidence quality rises from
+///   [qualityFloor] to [fullQualityConfidence]; for gaps beyond
+///   [farGapCents] the step is capped at `alpha * farGapCents`. The needle
+///   still follows a real drift (a peg turn, a bending string, the late tail
+///   of a low note), but a coherent noise burst far from the reading only
+///   nudges it instead of dragging it across the scale.
+/// * An octave-sized gap (`> hugeGapCents`) on a damped frame is held until
+///   [hugeGapFrames] consecutive frames agree in direction and stay within
+///   [toleranceCents] of the first, then the reading snaps to the latest
+///   frame. A lone subharmonic or octave slip never moves the needle.
+/// * Weak frames (`confidence < acquireConfidence`) never acquire a note.
+///   From [acquireConfidence] up, [weakAcquireFrames] consistent frames
+///   acquire (or re-acquire) and [weakSwitchFrames] consistent frames change
+///   target string in Auto mode.
+/// * Valid frames on the active string never drop the lock. A short dropout
+///   after a damped reading holds the last reading for up to [holdFrames]
+///   missed frames so the end of a decay stops once instead of flickering
+///   between reading and silence. A dropout after a trusted reading clears
+///   immediately.
 class ReadingStabilizer {
   static const double instantConfidence = 0.9;
-  static const double qualityFloor = 0.75;
   static const double fullQualityConfidence = 0.95;
-  static const double acquireConfidence = 0.85;
+  static const double qualityFloor = 0.75;
+  static const double acquireConfidence = 0.8;
+  static const double dampedAlphaFloor = 0.4;
+  static const double farGapCents = 6.0;
   static const double toleranceCents = 10.0;
   static const double hugeGapCents = 100.0;
   static const int weakAcquireFrames = 3;
   static const int weakSwitchFrames = 3;
-  static const int weakClearFrames = 5;
+  static const int hugeGapFrames = 3;
   static const int holdFrames = 3;
-  static const double jumpQualityExponent = 6.0;
 
   int? _targetIndex;
   double? _value;
   double _lastConfidence = 0;
   int _missStreak = 0;
 
-  // Agreeing frames for a weak pitch move on the active target.
-  double? _pendingJump;
-  int _pendingSign = 0;
-  int _pendingJumpCount = 0;
-  int _weakMoves = 0;
-
   // Agreeing frames for acquiring a weak note from scratch.
   int? _acquireTarget;
-  double? _acquireValue;
+  double _acquireAnchor = 0;
   int _acquireCount = 0;
 
   // Agreeing frames for a weak target-string change in Auto mode.
-  int? _pendingTarget;
-  double? _pendingTargetValue;
-  int _pendingTargetCount = 0;
+  int? _switchTarget;
+  double _switchAnchor = 0;
+  int _switchCount = 0;
+
+  // Agreeing frames for an octave-sized gap on a damped frame.
+  int _hugeSign = 0;
+  double _hugeAnchor = 0;
+  int _hugeCount = 0;
 
   /// String of the active reading, or null when there is none.
   int? get targetIndex => _targetIndex;
@@ -90,23 +97,47 @@ class ReadingStabilizer {
       ((confidence - qualityFloor) / (fullQualityConfidence - qualityFloor))
           .clamp(0.0, 1.0);
 
+  static double _dampedAlpha(double confidence) =>
+      CentsSmoother.steadyAlpha *
+      (dampedAlphaFloor + (1 - dampedAlphaFloor) * _quality(confidence));
+
+  static double _classicAlpha(double gapAbs) {
+    final t =
+        ((gapAbs - CentsSmoother.jumpStartCents) /
+                (CentsSmoother.jumpFullCents - CentsSmoother.jumpStartCents))
+            .clamp(0.0, 1.0);
+    return CentsSmoother.steadyAlpha +
+        (CentsSmoother.jumpAlpha - CentsSmoother.steadyAlpha) * t;
+  }
+
   StabilizedReading _active({required bool applied}) => StabilizedReading(
     targetIndex: _targetIndex!,
     cents: _value!,
     frameApplied: applied,
   );
 
-  void _clearPending() {
-    _pendingJump = null;
-    _pendingSign = 0;
-    _pendingJumpCount = 0;
-    _weakMoves = 0;
+  void _clearAcquirePending() {
     _acquireTarget = null;
-    _acquireValue = null;
+    _acquireAnchor = 0;
     _acquireCount = 0;
-    _pendingTarget = null;
-    _pendingTargetValue = null;
-    _pendingTargetCount = 0;
+  }
+
+  void _clearSwitchPending() {
+    _switchTarget = null;
+    _switchAnchor = 0;
+    _switchCount = 0;
+  }
+
+  void _clearHugePending() {
+    _hugeSign = 0;
+    _hugeAnchor = 0;
+    _hugeCount = 0;
+  }
+
+  void _clearPending() {
+    _clearAcquirePending();
+    _clearSwitchPending();
+    _clearHugePending();
   }
 
   void _clear() {
@@ -114,6 +145,12 @@ class ReadingStabilizer {
     _value = null;
     _lastConfidence = 0;
     _missStreak = 0;
+    _clearPending();
+  }
+
+  void _activate(int targetIndex, double cents) {
+    _targetIndex = targetIndex;
+    _value = cents;
     _clearPending();
   }
 
@@ -139,9 +176,9 @@ class ReadingStabilizer {
 
   /// Feeds a frame that failed validation (silence or low confidence).
   ///
-  /// Returns the held reading during a brief dropout after a weak frame, or
-  /// null when the reading was cleared (immediately after a trusted frame,
-  /// or after [holdFrames] consecutive misses after a weak one).
+  /// Returns the held reading through a brief dropout after a damped frame,
+  /// or null when the reading was cleared (immediately after a trusted frame,
+  /// or after [holdFrames] consecutive misses were held after a damped one).
   StabilizedReading? miss() {
     if (_value == null) {
       _clearPending();
@@ -154,7 +191,7 @@ class ReadingStabilizer {
     }
     _missStreak++;
     _clearPending();
-    if (_missStreak >= holdFrames) {
+    if (_missStreak > holdFrames) {
       _clear();
       return null;
     }
@@ -164,8 +201,8 @@ class ReadingStabilizer {
   /// Feeds one valid frame: [rawCents] is the deviation against
   /// [candidateIndex], the string the raw pitch points at.
   ///
-  /// Returns null when a weak note is still waiting for confirmation or when
-  /// the reading was dropped; the caller should show no active pitch then.
+  /// Returns null when a weak note is still waiting for confirmation; the
+  /// caller should show no active pitch then.
   StabilizedReading? add({
     required int candidateIndex,
     required double rawCents,
@@ -176,126 +213,92 @@ class ReadingStabilizer {
     final activeValue = _value;
     final activeTarget = _targetIndex;
 
-    // Trusted frames acquire and switch target at once.
-    if (confidence >= instantConfidence) {
-      if (activeValue == null || activeTarget != candidateIndex) {
-        _clearPending();
-        _targetIndex = candidateIndex;
-        _value = rawCents;
-        return _active(applied: true);
-      }
-      // Only full-quality frames open the filter on a large gap in a single
-      // frame; merely trusted frames (0.90–0.95) still go through the
-      // two-frame confirmation, which keeps late-tail jitter out of the
-      // needle on low strings whose confidence stays high while the noise
-      // starts to shift the period.
-      if (confidence >= fullQualityConfidence) {
-        _clearPending();
-        final gap = rawCents - activeValue;
-        final t =
-            ((gap.abs() - CentsSmoother.jumpStartCents) /
-                    (CentsSmoother.jumpFullCents -
-                        CentsSmoother.jumpStartCents))
-                .clamp(0.0, 1.0);
-        final alpha =
-            CentsSmoother.steadyAlpha +
-            (CentsSmoother.jumpAlpha - CentsSmoother.steadyAlpha) * t;
-        _value = activeValue + gap * alpha;
-        return _active(applied: true);
-      }
-      return _applyMove(rawCents, confidence);
-    }
-
     if (activeValue == null || activeTarget == null) {
+      _clearSwitchPending();
+      _clearHugePending();
+      if (confidence >= instantConfidence) {
+        _activate(candidateIndex, rawCents);
+        return _active(applied: true);
+      }
       return _acquireWeak(candidateIndex, rawCents, confidence);
     }
+
     if (candidateIndex != activeTarget) {
+      _clearAcquirePending();
+      _clearHugePending();
+      if (confidence >= instantConfidence) {
+        _activate(candidateIndex, rawCents);
+        return _active(applied: true);
+      }
       return _switchWeak(candidateIndex, rawCents);
     }
-    return _applyMove(rawCents, confidence);
+
+    // Same target: the frame either lands on the active reading or waits.
+    _clearAcquirePending();
+    _clearSwitchPending();
+
+    if (confidence >= fullQualityConfidence) {
+      _clearHugePending();
+      final gap = rawCents - activeValue;
+      _value = activeValue + gap * _classicAlpha(gap.abs());
+      return _active(applied: true);
+    }
+    return _applyDampedMove(activeValue, rawCents, confidence);
   }
 
-  /// Quality-damped move on the active target: follows small gaps slowly,
-  /// opens only after two agreeing frames on larger gaps, and never accepts
-  /// an octave-sized gap from a non-full-confidence frame.
-  StabilizedReading? _applyMove(double rawCents, double confidence) {
-    final activeValue = _value!;
-    _pendingTarget = null;
-    _pendingTargetValue = null;
-    _pendingTargetCount = 0;
-
-    final q = _quality(confidence);
-    final steady = CentsSmoother.steadyAlpha * (0.25 + 0.75 * q);
+  /// Confidence-damped move on the active target.
+  ///
+  /// Small gaps follow `alpha * gap`; far gaps are capped at
+  /// `alpha * farGapCents` per frame; octave-sized gaps are held until
+  /// [hugeGapFrames] agreeing frames prove they are real.
+  StabilizedReading _applyDampedMove(
+    double activeValue,
+    double rawCents,
+    double confidence,
+  ) {
     final gap = rawCents - activeValue;
     final absGap = gap.abs();
-    if (absGap <= CentsSmoother.jumpStartCents) {
-      _pendingJump = null;
-      _pendingSign = 0;
-      _pendingJumpCount = 0;
-      _weakMoves = 0;
-      _value = activeValue + gap * steady;
-      return _active(applied: true);
-    }
 
-    final sign = gap < 0 ? -1 : 1;
-    final pending = _pendingJump;
-    if (pending != null &&
-        _pendingSign == sign &&
-        (rawCents - pending).abs() <= toleranceCents) {
-      _pendingJumpCount++;
-      _pendingJump = rawCents;
-    } else {
-      _pendingJump = rawCents;
-      _pendingSign = sign;
-      _pendingJumpCount = 1;
+    if (absGap > hugeGapCents) {
+      final sign = gap.isNegative ? -1 : 1;
+      if (_hugeSign == sign &&
+          _hugeCount > 0 &&
+          (rawCents - _hugeAnchor).abs() <= toleranceCents) {
+        _hugeCount++;
+      } else {
+        _hugeSign = sign;
+        _hugeAnchor = rawCents;
+        _hugeCount = 1;
+      }
+      if (_hugeCount >= hugeGapFrames) {
+        _value = rawCents;
+        _clearPending();
+        return _active(applied: true);
+      }
+      return _active(applied: false);
     }
+    _clearHugePending();
 
-    if (_pendingJumpCount >= 2 && absGap <= hugeGapCents) {
-      final t =
-          ((absGap - CentsSmoother.jumpStartCents) /
-                  (CentsSmoother.jumpFullCents -
-                      CentsSmoother.jumpStartCents))
-              .clamp(0.0, 1.0);
-      final open =
-          CentsSmoother.steadyAlpha +
-          (CentsSmoother.jumpAlpha - CentsSmoother.steadyAlpha) * t;
-      final alpha = steady + (open - steady) * math.pow(q, jumpQualityExponent);
-      _value = activeValue + gap * alpha;
-      _weakMoves = 0;
-      return _active(applied: true);
-    }
-    if (absGap <= toleranceCents) {
-      _value = activeValue + gap * steady;
-      _weakMoves = 0;
-      return _active(applied: true);
-    }
-    _weakMoves++;
-    if (_weakMoves >= weakClearFrames) {
-      _clear();
-      return null;
-    }
-    return _active(applied: false);
+    final alpha = _dampedAlpha(confidence);
+    final step = absGap > farGapCents
+        ? (gap.isNegative ? -1 : 1) * alpha * farGapCents
+        : gap * alpha;
+    _value = activeValue + step;
+    return _active(applied: true);
   }
 
   StabilizedReading? _switchWeak(int candidateIndex, double rawCents) {
-    final pending = _pendingTargetValue;
-    if (_pendingTarget == candidateIndex &&
-        pending != null &&
-        (rawCents - pending).abs() <= toleranceCents) {
-      _pendingTargetCount++;
+    if (_switchTarget == candidateIndex &&
+        _switchCount > 0 &&
+        (rawCents - _switchAnchor).abs() <= toleranceCents) {
+      _switchCount++;
     } else {
-      _pendingTarget = candidateIndex;
-      _pendingTargetCount = 1;
+      _switchTarget = candidateIndex;
+      _switchAnchor = rawCents;
+      _switchCount = 1;
     }
-    _pendingTargetValue = rawCents;
-    _pendingJump = null;
-    _pendingSign = 0;
-    _pendingJumpCount = 0;
-    _weakMoves = 0;
-    if (_pendingTargetCount >= weakSwitchFrames) {
-      _targetIndex = candidateIndex;
-      _value = rawCents;
-      _clearPending();
+    if (_switchCount >= weakSwitchFrames) {
+      _activate(candidateIndex, rawCents);
       return _active(applied: true);
     }
     return _active(applied: false);
@@ -307,23 +310,20 @@ class ReadingStabilizer {
     double confidence,
   ) {
     if (confidence < acquireConfidence) {
-      _clearPending();
+      _clearAcquirePending();
       return null;
     }
-    final pending = _acquireValue;
     if (_acquireTarget == candidateIndex &&
-        pending != null &&
-        (rawCents - pending).abs() <= toleranceCents) {
+        _acquireCount > 0 &&
+        (rawCents - _acquireAnchor).abs() <= toleranceCents) {
       _acquireCount++;
     } else {
       _acquireTarget = candidateIndex;
+      _acquireAnchor = rawCents;
       _acquireCount = 1;
     }
-    _acquireValue = rawCents;
     if (_acquireCount >= weakAcquireFrames) {
-      _targetIndex = candidateIndex;
-      _value = rawCents;
-      _clearPending();
+      _activate(candidateIndex, rawCents);
       return _active(applied: true);
     }
     return null;

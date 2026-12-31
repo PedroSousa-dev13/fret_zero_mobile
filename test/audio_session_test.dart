@@ -17,6 +17,11 @@ void main() {
     // Flipping this back to `pause` makes record_android request focus and
     // pause capture whenever the reference tone or chime plays.
     expect(config.audioInterruption, AudioInterruptionMode.none);
+    // Ask Android for the raw microphone path instead of AudioSource.DEFAULT,
+    // which OEMs may route through platform noise suppression / AGC.
+    expect(config.androidConfig.audioSource, AndroidAudioSource.unprocessed);
+    expect(config.androidConfig.useLegacy, isFalse);
+    expect(config.androidConfig.muteAudio, isFalse);
   });
 
   test('tone playback never requests Android audio focus', () {

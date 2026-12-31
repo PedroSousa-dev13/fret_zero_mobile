@@ -8,7 +8,7 @@ nem sombras, tipos numéricos monoespaçados).
 ## Download (Android)
 
 APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobile/releases/latest)
-(`FretZero-1.0.5.apk`, Android 7.0 ou mais recente; build de sideload assinada
+(`FretZero-1.0.6.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
 ## Funcionalidades
@@ -18,7 +18,9 @@ com o certificado de debug do Android).
   estabilização consciente da confiança) com testes sintéticos de B0 a E4
   (≤ 3 cents, incluindo notas inarmónicas com ruído), plucks em decaimento
   sem oscilações nem saltos de oitava e verificação do processamento de
-  blocos de áudio de vários tamanhos
+  blocos de áudio de vários tamanhos; no Android pede a captação sem
+  processamento (`UNPROCESSED`) para evitar cancelamento de ruído/AGC do
+  sistema quando o telemóvel o suporta
 - Limiar de silêncio baixo (RMS filtrado 0,0015) para plucks suaves e cordas
   agudas com fundamental fraco, mantendo a rejeição de ruído branco/rosa/marrom
 - A captação continua durante a nota de referência e o chime: o áudio da
@@ -36,12 +38,14 @@ com o certificado de debug do Android).
   Com uma corda fixada, essa corda é o alvo único: mesmo muito desafinada,
   a leitura, a escala e a indicação apertar/afrouxar centram-se sempre nela
   e nunca saltam para outra corda.
-- Leitura estável durante a cauda da nota: enquanto o sinal é utilizável a
-  corda e os cents mantêm-se firmes, e quando a corda se perde no ruído a
-  leitura termina de forma limpa, sem oscilar nem piscar
+- Leitura estável durante a cauda da nota: a agulha continua a acompanhar o
+  decaimento até ao ponto de afinação, mantém-se lá enquanto o sinal é
+  utilizável (sem saltos de corda ou de oitava) e quando a corda se perde
+  no ruído a leitura termina de forma limpa, sem oscilar nem piscar; o som
+  e a vibração de corda afinada tocam uma única vez por nota
 - A escala mostra o desvio e a margem de tolerância.
 - Nota de referência sintetizada (tom dedilhado) para a corda fixada/detetada
-- Vibração e/ou som (chime) ao entrar na zona de afinação
+- Vibração e/ou som (chime) uma vez por nota ao entrar na zona de afinação
 - Definições: referência A4 (430–450 Hz), tolerância (±1…15 cents),
   notação (letras/solfejo), mostrar Hz/sugestão
 - Persistência local de definições, favoritos, afinações personalizadas e

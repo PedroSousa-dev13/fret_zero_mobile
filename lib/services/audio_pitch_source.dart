@@ -17,6 +17,16 @@ import 'yin_pitch_detector.dart';
 ///
 /// No echo cancellation, noise suppression or automatic gain: those device
 /// effects distort sustained tones and duck quiet plucks.
+///
+/// On Android the config also asks for [AndroidAudioSource.unprocessed]. The
+/// plugin's `autoGain`/`noiseSuppress`/`echoCancel` switches only toggle
+/// effects it attaches to its own audio session; `MediaRecorder.AudioSource`
+/// defaults to `DEFAULT`, which some OEM HALs route through platform voice
+/// processing (AGC, noise suppression, high-pass) that starves the decaying
+/// tail of a pluck. `UNPROCESSED` asks for the raw microphone path on API 24+
+/// (our minSdk); devices that do not implement it fall back to `DEFAULT`.
+/// iOS uses its plain `.playAndRecord` category with no voice processing, so
+/// no extra `iOSRecordConfig` is needed.
 RecordConfig buildPitchRecordConfig({required int sampleRate}) {
   return RecordConfig(
     encoder: AudioEncoder.pcm16bits,
@@ -26,6 +36,9 @@ RecordConfig buildPitchRecordConfig({required int sampleRate}) {
     echoCancel: false,
     noiseSuppress: false,
     audioInterruption: AudioInterruptionMode.none,
+    androidConfig: const AndroidRecordConfig(
+      audioSource: AndroidAudioSource.unprocessed,
+    ),
   );
 }
 

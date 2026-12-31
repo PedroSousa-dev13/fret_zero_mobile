@@ -70,6 +70,19 @@ class TunerController extends ChangeNotifier {
   final ReadingStabilizer _stabilizer = ReadingStabilizer();
   double? _readingFrequencyHz;
 
+  /// Extra cents past the tolerance window the reading must leave before the
+  /// controller stops reporting [TunerState.inTune]. Keeps the state colour
+  /// from flickering when the needle sits at the edge of the window
+  /// (tolerance 5 c: enter at 5 c, release only past 8 c).
+  static const double inTuneReleaseMarginCents = 3.0;
+  bool _inTuneLatch = false;
+
+  /// True once the in-tune feedback fired for the current reading. It resets
+  /// only when the reading ends (silence/new note), the target string
+  /// changes, or the reading is re-evaluated, so one decaying note chimes
+  /// once even if a noisy tail dips in and out of the window.
+  bool _inTuneChimed = false;
+
   double? get smoothedCents => _stabilizer.value;
   double? get cents => smoothedCents;
 
@@ -294,10 +307,9 @@ class TunerController extends ChangeNotifier {
             confidence: frame.confidence,
           );
     if (reading == null) {
-      // Weak frames still waiting for confirmation, or a lock dropped after
-      // persistent octave-sized jumps: show silence until the signal earns a
-      // stable reading again. Pending acquisition state stays in the
-      // stabilizer.
+      // A weak note still waiting for its confirming frames: show silence
+      // until the signal earns a stable reading. Pending acquisition state
+      // stays in the stabilizer.
       _resetReading(resetStabilizer: false);
       notifyListeners();
       return;
@@ -307,19 +319,29 @@ class TunerController extends ChangeNotifier {
       detectedMidi = MusicTheory.nearestMidi(freq, settings.a4Hz);
       _readingFrequencyHz = freq;
     }
+    final previousString = resolvedStringIndex;
     resolvedStringIndex = reading.targetIndex;
 
     final smoothed = reading.cents;
-    final wasInTune = state == TunerState.inTune;
-    if (smoothed.abs() <= settings.toleranceCents) {
-      state = TunerState.inTune;
-    } else {
-      state = TunerState.outOfTune;
+    final absCents = smoothed.abs();
+    final tolerance = settings.toleranceCents;
+    if (previousString != reading.targetIndex) {
+      _inTuneLatch = false;
+      _inTuneChimed = false;
     }
+    if (_inTuneLatch) {
+      if (absCents > tolerance + inTuneReleaseMarginCents) {
+        _inTuneLatch = false;
+      }
+    } else if (absCents <= tolerance) {
+      _inTuneLatch = true;
+    }
+    state = _inTuneLatch ? TunerState.inTune : TunerState.outOfTune;
     if (state == TunerState.inTune && hasPinned) {
       _tunedStrings.add(pinned);
     }
-    if (state == TunerState.inTune && !wasInTune) {
+    if (state == TunerState.inTune && !_inTuneChimed) {
+      _inTuneChimed = true;
       _feedback?.onInTune(
         haptics: settings.hapticsEnabled,
         sound: settings.feedbackSoundEnabled,
@@ -330,6 +352,8 @@ class TunerController extends ChangeNotifier {
 
   void _resetReading({bool resetStabilizer = true}) {
     state = TunerState.noSignal;
+    _inTuneLatch = false;
+    _inTuneChimed = false;
     detectedMidi = null;
     resolvedStringIndex = null;
     _readingFrequencyHz = null;
@@ -338,6 +362,10 @@ class TunerController extends ChangeNotifier {
 
   void _reevaluate() {
     _stabilizer.reset();
+    // Re-evaluate the latch and chime against the new tolerance/pin/tuning
+    // instead of carrying the old state over.
+    _inTuneLatch = false;
+    _inTuneChimed = false;
     final frame = latestFrame;
     if (frame != null && isListening) {
       _handleFrame(frame, resume: true);
