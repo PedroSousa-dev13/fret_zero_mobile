@@ -11,6 +11,30 @@ APK mais recente: [Releases](https://github.com/PedroSousa-dev13/fret_zero_mobil
 (`FretZero-1.0.7.apk`, Android 7.0 ou mais recente; build de sideload assinada
 com o certificado de debug do Android).
 
+## Capturas de ecrã
+
+Capturas da versão Android num emulador Pixel 7 (Android 16), com a interface em português europeu, a afinação predefinida `Standard E` e definições por omissão; nenhum dado pessoal é mostrado.
+
+**Ecrã principal** — barra de afinação, cordas numeradas, área de leitura e escala de cents, medidor de microfone e botão `Ouvir`:
+
+![Ecrã principal do FretZero](docs/screenshots/principal.png)
+
+**Modo de escuta** — estado `A ouvir`, indicador de microfone ativo e sugestão para tocar uma corda:
+
+![Modo de escuta ativo](docs/screenshots/a-ouvir.png)
+
+**Afinações** — presets de guitarra e baixo (6 a 9 cordas), filtros, favoritos e criação de afinações personalizadas:
+
+![Lista de afinações predefinidas](docs/screenshots/afinacoes.png)
+
+**Nova afinação** — editor de afinação personalizada com número de cordas, notas por corda e frequências calculadas:
+
+![Editor de nova afinação](docs/screenshots/nova-afinacao.png)
+
+**Definições** — referência A4, tolerância, notação (letras ou solfejo), frequência, sugestões e vibração/som:
+
+![Painel de definições](docs/screenshots/definicoes.png)
+
 ## Funcionalidades
 
 - Deteção pelo microfone (YIN, 28–400 Hz, janela de 128 ms atualizada a
